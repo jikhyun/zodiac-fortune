@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>십이지 운세 스튜디오</title>
+  <meta name="theme-color" content="#FFD9CF">
+  <meta name="description" content="12간지 캐릭터가 사주로 오늘·이번 주 운세를 재미있게 알려 줘요">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="stage">
+
+    <div class="phone">
+      <div class="statusbar"><span id="sbClock"></span><button class="snd-btn" id="sndBtn" aria-pressed="true" aria-label="효과음 켜기/끄기">소리 켬</button><span></span></div>
+      <main class="screens">
+        <section class="screen" id="onboarding" aria-label="온보딩"></section>
+        <section class="screen" id="today" aria-label="오늘의 운세"></section>
+        <section class="screen" id="week" aria-label="이번 주 운세"></section>
+        <section class="screen" id="profile" aria-label="내 사주 성분표"></section>
+        <section class="screen" id="share" aria-label="공유 카드"></section>
+      </main>
+      <nav class="tabbar" role="tablist" aria-label="하단 탭">
+        <button class="tab" role="tab" data-go="today"><span class="ico" id="tabTodayIco"></span>오늘</button>
+        <button class="tab" role="tab" data-go="week"><span class="ico">7</span>이번 주</button>
+        <button class="tab" role="tab" data-go="profile"><span class="ico">五</span>성분표</button>
+        <button class="tab" role="tab" data-go="share"><span class="ico">↗</span>공유</button>
+      </nav>
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+  </div>
+  <script src="sfx.js"></script>
+  <script type="module" src="app.js"></script>
+  <script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
