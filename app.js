@@ -467,7 +467,8 @@ function renderToday() {
     <div class="lucky-box"><small>행운 시간</small><b>${esc(d.luckyTime)}</b></div>
   </div>
   <div class="caution">조심할 것 · ${esc(d.caution)}</div>
-  <p class="caption disclaimer">재미로 보는 운세이고 의료·법률·투자 판단의 근거가 아니에요.</p>`;
+  <p class="caption disclaimer">재미로 보는 운세이고 의료·법률·투자 판단의 근거가 아니에요.</p>
+  ${visitLineHTML()}`;
   bindToday();
 }
 function talkRow(t) {
@@ -771,7 +772,7 @@ function renderSettings() {
     <div class="set-row"><span>태어난 곳 시간 보정<small>서울 기준 약 32분 늦춰 계산(경도 보정)</small></span>${seg('longitudeCorrection', [['false', '끔'], ['true', '켬']], '경도 보정')}</div>
     <button class="btn btn-secondary" data-act="reset" style="width:100%;margin-top:12px">생일 다시 입력</button>
   </div>
-  <p class="caption disclaimer">재미로 보는 운세이고 의료·법률·투자 판단의 근거가 아니에요. 생일 정보는 이 기기에만 저장돼요.</p>`;
+  <p class="caption disclaimer">재미로 보는 운세이고 의료·법률·투자 판단의 근거가 아니에요. 생일 정보는 이 기기에만 저장돼요. 방문자 수는 GoatCounter로 쿠키 없이 익명으로 세요(생일 정보는 보내지 않아요).</p>`;
 }
 enterHooks.settings = () => renderSettings();
 $('#settings').addEventListener('click', e => {
@@ -1036,12 +1037,30 @@ function tickClock() { const c = $('#sbClock'); if (c) { const n = new Date(); c
 /* 날이 바뀌면 다시 계산 */
 function checkNewDay() {
   if (kstToday() === todayStr) return;
-  computeAll(); renderAll();
+  computeAll(); renderAll(); loadVisits();
   if (current === 'today') playStars();
   if (current === 'onboarding') renderOnboarding();
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkNewDay(); });
 setInterval(() => { tickClock(); checkNewDay(); }, 30000);
+
+/* ---------- 오늘 방문자 수 (GoatCounter 공개 카운터, 최대 4시간 늦게 반영) ---------- */
+let VISITS = null; // {date, count}
+function visitLineHTML() {
+  return VISITS && VISITS.date === todayStr ? `<p class="caption visit-count">👀 오늘 방문자 <b>${esc(VISITS.count)}</b>명</p>` : '';
+}
+async function loadVisits() {
+  if (!/^https?:$/.test(location.protocol) || /^(localhost|127\.)/.test(location.hostname)) return;
+  const date = todayStr;
+  try {
+    const r = await fetch(`https://zodiac-fortune.goatcounter.com/counter/TOTAL.json?start=${date}&end=${date}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (!j || j.count == null) return;
+    VISITS = { date, count: String(j.count) };
+    if (TODAY) renderToday();
+  } catch { /* 네트워크 실패 시 표시 안 함 */ }
+}
 
 /* ---------- 시작 ---------- */
 async function start() {
@@ -1055,6 +1074,7 @@ async function start() {
   renderAll();
   renderOnboarding();
   tickClock();
+  loadVisits();
   const want = location.hash.slice(1);
   go(user ? (want && want !== 'onboarding' ? want : 'today') : 'onboarding');
   window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && h !== current) go(h); });
