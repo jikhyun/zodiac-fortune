@@ -1056,7 +1056,7 @@ async function loadVisits() {
     const r = await fetch(`https://zodiac-fortune.goatcounter.com/counter/TOTAL.json?start=${date}&end=${date}`, { cache: 'no-store' });
     if (!r.ok) return;
     const j = await r.json();
-    if (!j || j.count == null) return;
+    if (!j || j.count == null || /^0$/.test(String(j.count).trim())) return; // 0명은 숨김
     VISITS = { date, count: String(j.count) };
     if (TODAY) renderToday();
   } catch { /* 네트워크 실패 시 표시 안 함 */ }
