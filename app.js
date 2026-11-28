@@ -44,6 +44,7 @@ let COPY = null;
 let lastSettings = null;                 // '생일 다시 입력' 때 설정은 유지
 let saved = store.get(KEY_PROFILE);      // { birth, settings }
 let user = null, TODAY = null, WEEK = null, WEEKDATA = null, PROFILE = null;
+let NEXTWEEK = null, weekNext = false;   // 주말용 '다음 주 미리 보기'
 let todayStr = kstToday();
 
 function kstToday() { return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); }
@@ -62,7 +63,9 @@ function computeAll() {
   todayStr = kstToday();
   if (!user) { TODAY = WEEKDATA = WEEK = PROFILE = null; return; }
   TODAY = dailyFortune(user, todayStr, { copy: COPY });
-  WEEKDATA = weeklyFortune(user, todayStr, { copy: COPY });
+  // 베스트·쉬어가는 날은 오늘 포함 남은 날에서만 고른다 (docs/fortune-system.md 4)
+  WEEKDATA = weeklyFortune(user, todayStr, { copy: COPY, from: todayStr });
+  NEXTWEEK = null; weekNext = false;
   WEEK = WEEKDATA.days;
   PROFILE = profileCard(user);
   weekSel = Math.max(0, WEEK.findIndex(w => w.today));
@@ -129,6 +132,20 @@ function speak(el, text = '', { rate = 75, min = 900, max = 4200 } = {}) {
 function preloadFrames(ids) {
   ids.forEach(id => [...MOODS, 'talk-a', 'talk-o'].forEach(f => { const i = new Image(); i.src = frameSrc(id, f); }));
 }
+/* 그림 한 장 미리 받기. 실패해도 멈추지 않게 항상 resolve (true=받음). 표정 파일이 없으면 한 장짜리로 대체 */
+function preloadImg(id, frame) {
+  return new Promise(res => {
+    const i = new Image();
+    i.onload = () => res(true);
+    i.onerror = () => { if (i.dataset.fb) return res(false); i.dataset.fb = '1'; i.src = `characters/${id}.webp`; };
+    i.src = frameSrc(id, frame);
+  });
+}
+/* 여러 장을 받되 최대 ms 까지만 기다린다 */
+function preloadAll(list, ms = 2500) {
+  return Promise.race([Promise.all(list.map(([id, f]) => preloadImg(id, f))), sleep(ms)]);
+}
+const FIRST_FRAMES = ['default', 'happy', 'talk-a', 'talk-o'];
 function retrigger(el, cls) {
   if (!el) return;
   el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
@@ -156,6 +173,7 @@ function go(id) {
   current = id;
   $$('.screen').forEach(s => s.classList.toggle('active', s.id === id));
   $('.tabbar').classList.toggle('hidden', id === 'onboarding');
+  if (id === 'onboarding') hideInstallHint();
   $('.statusbar').style.background = id === 'today' && TODAY ? LUCKY[TODAY.luckyColor].tint : '';
   $$('.tab').forEach(t => { const on = t.dataset.go === id; t.setAttribute('aria-selected', String(on)); if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); });
   const sc = $('#' + id); sc.scrollTop = 0;
@@ -181,7 +199,7 @@ const SIJIN = [
   ['술', '술시', '19~21', 'dog', 20, 0], ['해', '해시', '21~23', 'pig', 22, 0],
 ];
 const THIS_YEAR = +kstToday().slice(0, 4);
-const ob = { step: 0, y: 2000, m: 1, d: 1, time: null, exact: '', cal: 'solar', leap: false, err: '', made: null };
+const ob = { step: 0, y: null, m: null, d: null, time: null, exact: '', cal: 'solar', leap: false, err: '', made: null };
 const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
 function introLine() {
@@ -205,6 +223,7 @@ function renderOnboarding() {
       <div class="bubble main tail-down" style="--tail-x:calc(50% - 9px)">${esc(introLine())}</div>
       ${charHTML(hid, { size: 200, mood: 'happy', plate: EL_PLATE[CHARS[hid].el], cls: 'pop bob' })}
       <p class="ob-sub" style="margin:0">질문 3개면 끝. 30초 걸려.</p>
+      <p class="trust">가입 없이 무료 · 생일은 이 기기에만 저장돼요</p>
     </div>
     <div class="ob-foot"><button class="btn btn-primary" data-ob="next">시작하기</button>
       ${user ? '<button class="btn btn-ghost" data-go="today">그냥 오늘 운세로 갈게</button>' : ''}</div>`;
@@ -215,9 +234,15 @@ function renderOnboarding() {
     const [, tM, tD] = todayStr.split('-').map(Number);
     const solarThisYear = ob.cal === 'solar' && ob.y === THIS_YEAR;
     const maxM = solarThisYear ? tM : 12;
-    if (ob.m > maxM) ob.m = maxM;
-    const maxD = ob.cal === 'lunar' ? 30 : Math.min(daysIn(ob.y, ob.m), solarThisYear && ob.m === tM ? tD : 31);
-    if (ob.d > maxD) ob.d = maxD;
+    if (ob.m != null && ob.m > maxM) ob.m = maxM;
+    // 연·월을 아직 안 골랐으면 일 목록은 넉넉히(31일, 2월은 29일) 보여 준다.
+    const maxD = ob.cal === 'lunar' ? 30
+      : ob.m == null ? 31
+      : Math.min(daysIn(ob.y ?? 2000, ob.m), solarThisYear && ob.m === tM ? tD : 31);
+    if (ob.d != null && ob.d > maxD) ob.d = maxD;
+    const dateReady = ob.y != null && ob.m != null && ob.d != null;
+    const opt = (v, sel) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${v}</option>`;
+    const ph = (label, sel) => `<option value="" disabled ${sel == null ? 'selected' : ''}>${label}</option>`;
     body = `<div class="ob-body">
       <h1 class="ob-q">언제 태어났어?</h1>
       <p class="ob-sub">태어난 날로 너를 지켜 줄 수호 캐릭터가 정해져.</p>
@@ -226,14 +251,16 @@ function renderOnboarding() {
         <button aria-pressed="${ob.cal === 'lunar'}" data-cal="lunar">음력</button>
       </div>
       <div class="date-row">
-        <div class="field"><label for="obY">년</label><select id="obY">${years.map(y => `<option value="${y}" ${y === ob.y ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
-        <div class="field"><label for="obM">월</label><select id="obM">${Array.from({ length: maxM }, (_, i) => `<option value="${i + 1}" ${i + 1 === ob.m ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
-        <div class="field"><label for="obD">일</label><select id="obD">${Array.from({ length: maxD }, (_, i) => `<option value="${i + 1}" ${i + 1 === ob.d ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></div>
+        <div class="field"><label for="obY">년</label><select id="obY" class="${ob.y == null ? 'empty' : ''}">${ph('년', ob.y)}${years.map(y => opt(y, ob.y)).join('')}</select></div>
+        <div class="field"><label for="obM">월</label><select id="obM" class="${ob.m == null ? 'empty' : ''}">${ph('월', ob.m)}${Array.from({ length: maxM }, (_, i) => opt(i + 1, ob.m)).join('')}</select></div>
+        <div class="field"><label for="obD">일</label><select id="obD" class="${ob.d == null ? 'empty' : ''}">${ph('일', ob.d)}${Array.from({ length: maxD }, (_, i) => opt(i + 1, ob.d)).join('')}</select></div>
       </div>
       ${ob.cal === 'lunar' ? `<label class="leap-row"><input type="checkbox" id="obLeap" ${ob.leap ? 'checked' : ''}> 윤달이야</label>` : ''}
       <p class="note">주민등록상 생일은 대부분 양력이야. 헷갈리면 양력으로 두고 나중에 바꿔도 돼.</p>
     </div>
-    <div class="ob-foot"><button class="btn btn-primary" data-ob="next">다음</button></div>`;
+    <div class="ob-foot">
+      ${dateReady ? '' : `<p class="foot-hint" id="obDateHint">${['년', '월', '일'].filter((_, i) => [ob.y, ob.m, ob.d][i] == null).join('·')}을 골라 주면 다음으로 갈 수 있어</p>`}
+      <button class="btn btn-primary" data-ob="next" ${dateReady ? '' : 'disabled aria-describedby="obDateHint"'}>다음</button></div>`;
   } else if (ob.step === 2) {
     body = `<div class="ob-body">
       <h1 class="ob-q">몇 시쯤 태어났어?</h1>
@@ -254,7 +281,10 @@ function renderOnboarding() {
       <p class="ob-sub">${ob.cal === 'lunar' ? `음력${ob.leap ? '(윤달)' : ''}` : '양력'} ${ob.y}년 ${ob.m}월 ${ob.d}일 · ${esc(tLabel)}</p>
       ${ob.err ? `<p class="note err" role="alert">${esc(ob.err)}</p>
       <button class="btn btn-ghost" data-ob="toDate">날짜 고치러 가기</button>` : ''}
+      <div class="mystery" aria-hidden="true"><div class="orb mini"><span>?</span></div></div>
+      <p class="mystery-cap">이 구슬 안에 너를 지켜 줄 수호 캐릭터가 기다리고 있어</p>
       <p class="note">고칠 게 있으면 위의 ‹ 버튼으로 돌아가면 돼.</p>
+      <p class="trust">가입 없이 무료 · 생일은 이 기기에만 저장돼요</p>
     </div>
     <div class="ob-foot"><button class="btn btn-primary" data-ob="finish">내 수호 캐릭터 만나기</button></div>`;
   } else {
@@ -285,8 +315,12 @@ const revealLine = gid => `${CHARS[gid].catch} 나는 네 수호 캐릭터 ${jos
 
 async function playReveal() {
   const orb = $('#orb'), wrap = $('#orbWrap');
-  await sleep(300); orb.classList.add('shake');
-  await sleep(900); orb.classList.remove('shake'); orb.classList.add('crack');
+  // 구슬이 흔들리는 동안 공개용 그림을 받는다. 다 받거나 2.5초가 지나면 깬다(오프라인·실패여도 진행).
+  const ready = ob.ready ?? Promise.resolve();
+  await sleep(300); orb.classList.add('wait');
+  await Promise.all([ready, sleep(900)]);
+  if (!orb.isConnected) return; // 그사이 다른 화면으로 갔으면 그만
+  orb.classList.remove('wait'); orb.classList.add('crack');
   window.SFX?.reveal();
   for (let i = 0; i < 10; i++) {
     const s = document.createElement('i'); s.className = 'sparkle';
@@ -302,6 +336,7 @@ async function playReveal() {
 }
 
 function finishOnboarding() {
+  if (ob.y == null || ob.m == null || ob.d == null) { ob.step = 1; renderOnboarding(); return; }
   const sj = SIJIN.find(s => s[0] === ob.time);
   const birth = { year: ob.y, month: ob.m, day: ob.d, calendar: ob.cal };
   if (ob.cal === 'lunar') birth.isLeapMonth = ob.leap;
@@ -320,6 +355,13 @@ function finishOnboarding() {
     renderOnboarding(); return;
   }
   ob.err = '';
+  // H1: 공개에 쓰는 수호 캐릭터 프레임을 먼저 받고(최대 2.5초 기다림), 이어서 오늘 화면 첫 프레임도 받아 둔다
+  const gid = ob.made.analysis.guardianId;
+  ob.ready = preloadAll(['happy', 'talk-a', 'talk-o'].map(f => [gid, f]), 2500)
+    .then(() => {
+      const hid = hostOf(todayStr);
+      preloadAll([...new Set([hid, gid])].flatMap(id => FIRST_FRAMES.map(f => [id, f])), 8000);
+    });
   saved = { birth, settings };
   store.set(KEY_PROFILE, saved);
   user = ob.made;
@@ -334,7 +376,10 @@ $('#onboarding').addEventListener('click', e => {
   if (t.dataset.cal) { ob.cal = t.dataset.cal; ob.err = ''; renderOnboarding(); return; }
   const a = t.dataset.ob;
   if (a === 'finish') { finishOnboarding(); return; }
-  if (a === 'next') ob.step = Math.min(3, ob.step + 1);
+  if (a === 'next') {
+    if (ob.step === 1 && (ob.y == null || ob.m == null || ob.d == null)) return; // 생년월일을 다 골라야 다음으로
+    ob.step = Math.min(3, ob.step + 1);
+  }
   if (a === 'back') ob.step = Math.max(0, ob.step - 1);
   if (a === 'toDate') { ob.step = 1; ob.err = ''; }
   if (a === 'restart') { ob.step = 0; ob.time = null; ob.exact = ''; ob.err = ''; }
@@ -342,9 +387,11 @@ $('#onboarding').addEventListener('click', e => {
 });
 $('#onboarding').addEventListener('change', e => {
   const id = e.target.id;
-  if (id === 'obY') { ob.y = +e.target.value; renderOnboarding(); }
-  if (id === 'obM') { ob.m = +e.target.value; renderOnboarding(); }
-  if (id === 'obD') ob.d = +e.target.value;
+  if (id === 'obY' || id === 'obM' || id === 'obD') {
+    ob[id.slice(2).toLowerCase()] = e.target.value === '' ? null : +e.target.value;
+    renderOnboarding();
+    $('#' + id)?.focus(); // 다시 그려도 키보드 위치 유지
+  }
   if (id === 'obLeap') { ob.leap = e.target.checked; ob.err = ''; }
   if (id === 'obExact') { ob.exact = e.target.value; if (ob.exact) ob.time = null; renderOnboarding(); } // 마지막에 고른 쪽이 이긴다
 });
@@ -509,7 +556,7 @@ function bindToday() {
     const card = e.target.closest('.card'); if (!card) return;
     setFlipped(card, !card.classList.contains('flipped'));
     window.SFX?.flip();
-    if (card.classList.contains('flipped')) heroReact('surprise', null, 600);
+    if (card.classList.contains('flipped')) { heroReact('surprise', null, 600); setTimeout(maybeShowInstall, 1500); } // 첫 운세를 본 뒤 홈 화면 추가 안내
   });
   deck.addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('card')) { e.preventDefault(); e.target.click(); }
@@ -546,53 +593,62 @@ function bindToday() {
 // 덱 드래그용 전역 리스너는 한 번만 (다시 그려도 쌓이지 않게)
 window.addEventListener('pointermove', e => { const d = $('#deck'); d && d._move && d._move(e); });
 window.addEventListener('pointerup', () => { const d = $('#deck'); d && d._up && d._up(); });
-enterHooks.today = () => playStars();
+enterHooks.today = () => { playStars(); installOnRevisit(); };
 
 /* =========================================================
    ③ 이번 주
    ========================================================= */
 let weekSel = 0;
+const dayMood = w => (w.care ? 'sleepy' : w.best ? 'happy' : moodFor(w.score));
+const shownWeek = () => (weekNext && NEXTWEEK ? NEXTWEEK : WEEKDATA);
+function nextMonday() { const t = Date.parse(WEEKDATA.end + 'T00:00:00Z') + 86400000; return new Date(t).toISOString().slice(0, 10); }
 function renderWeek() {
-  if (!WEEK) { $('#week').innerHTML = ''; return; }
-  const best = WEEK.find(w => w.best), care = WEEK.find(w => w.care);
+  if (!WEEKDATA) { $('#week').innerHTML = ''; return; }
+  const W = shownWeek(), days = W.days;
+  const best = days.find(w => w.best), care = days.find(w => w.care);
+  const left = WEEKDATA.days.filter(w => !w.past).length; // 오늘 포함 남은 날
+  const canPeek = left <= 2;
+  if (!canPeek) weekNext = false;
   $('#week').innerHTML = `
   <div class="week-head">
-    <div><div class="section-title" style="margin:0">이번 주 운세</div><span class="caption">${esc(WEEKDATA.label)}</span></div>
+    <div><div class="section-title" style="margin:0">${weekNext ? '다음 주 미리 보기' : '이번 주 운세'}</div><span class="caption">${esc(W.label)}</span></div>
+    ${canPeek ? `<button class="chip week-peek" data-week="${weekNext ? 'this' : 'next'}">${weekNext ? '‹ 이번 주' : '다음 주 미리 보기 ›'}</button>` : ''}
   </div>
+  ${!weekNext && canPeek ? `<p class="week-note">이번 주는 ${left === 1 ? '오늘 하루' : '이틀'} 남았어. 다음 주 흐름도 미리 볼 수 있어!</p>` : ''}
   <div class="week-grid" role="group" aria-label="7일 캘린더">
-    ${WEEK.map((w, i) => `<button class="day ${w.best ? 'best' : ''} ${w.care ? 'care' : ''} ${w.today ? 'today' : ''}" aria-pressed="${i === weekSel}" data-day="${i}"
-        aria-label="${w.md} ${w.wd}요일, ${w.host} 당번, 별 5개 중 ${w.score}개${w.best ? ', 베스트 데이' : ''}${w.care ? ', 조심 데이' : ''}">
-      ${w.today ? '<span class="tag">오늘</span>' : w.best ? '<span class="tag">베스트</span>' : w.care ? '<span class="tag">조심</span>' : ''}
+    ${days.map((w, i) => `<button class="day ${w.best ? 'best' : ''} ${w.care ? 'care' : ''} ${w.today ? 'today' : ''} ${w.past ? 'past' : ''}" aria-pressed="${i === weekSel}" data-day="${i}"
+        aria-label="${w.md} ${w.wd}요일${w.past ? '(지난 날)' : ''}, ${w.host} 당번, 별 5개 중 ${w.score}개${w.best ? ', 베스트 데이' : ''}${w.care ? ', 쉬어가는 날' : ''}">
+      ${w.today ? '<span class="tag">오늘</span>' : w.best ? '<span class="tag">베스트</span>' : w.care ? '<span class="tag">쉼</span>' : ''}
       ${w.best ? '<i class="shine"></i>' : ''}
       <span class="wd">${w.wd}</span><span class="dd">${w.dd}</span>
-      ${charHTML(w.hostId, { size: 34, mood: w.care ? 'worry' : w.best ? 'happy' : moodFor(w.score), tiny: true })}
+      ${charHTML(w.hostId, { size: 34, mood: dayMood(w), tiny: true })}
       <span class="minibar">${[1, 2, 3, 4, 5].map(k => `<i class="${k <= w.score ? 'on' : ''}"></i>`).join('')}</span>
     </button>`).join('')}
   </div>
   <div class="day-detail" id="dayDetail"></div>
-  <div class="week-pick">
-    <div class="pick best">${charHTML(best.hostId, { size: 44, mood: 'happy', plate: '#fff' })}<div><small>베스트 데이</small><b>${best.md} ${best.wd}</b><span>${esc(best.tip)}</span></div></div>
-    <div class="pick care">${charHTML(care.hostId, { size: 44, mood: 'worry', plate: '#fff' })}<div><small>조심 데이</small><b>${care.md} ${care.wd}</b><span>${esc(care.tip)}</span></div></div>
+  <div class="week-pick ${care ? '' : 'single'}">
+    <div class="pick best">${charHTML(best.hostId, { size: 44, mood: 'happy', plate: '#fff' })}<div><small>${weekNext ? '다음 주 베스트' : '베스트 데이'}</small><b>${best.md} ${best.wd}</b><span>${esc(best.tip)}</span></div></div>
+    ${care ? `<div class="pick care">${charHTML(care.hostId, { size: 44, mood: 'sleepy', plate: '#fff' })}<div><small>쉬어가는 날</small><b>${care.md} ${care.wd}</b><span>${esc(care.tip)}</span></div></div>` : ''}
   </div>
   <div class="trend">
     <div class="caption" style="margin-bottom:4px">별 흐름</div>
-    ${trendSVG()}
+    ${trendSVG(days)}
   </div>`;
   renderDayDetail();
 }
 function renderDayDetail() {
-  const w = WEEK[weekSel];
+  const w = shownWeek().days[weekSel];
   const el = $('#dayDetail');
-  el.innerHTML = `${charHTML(w.hostId, { size: 76, mood: w.care ? 'worry' : w.best ? 'happy' : moodFor(w.score), plate: '#FFF3E4', cls: 'pop' })}
+  el.innerHTML = `${charHTML(w.hostId, { size: 76, mood: dayMood(w), plate: '#FFF3E4', cls: 'pop' })}
     <div style="flex:1;min-width:0">
-      <div class="dt">${w.md} ${w.wd} · ${w.gz}일 · 당번 ${w.host}</div>
+      <div class="dt">${w.md} ${w.wd} · ${w.gz}일 · 당번 ${w.host}${w.past ? ' · 지난 날' : ''}</div>
       <div class="line">${esc(w.line)}</div>
       ${starsHTML(w.score, 16)}
       <div class="tip" style="margin-top:6px">${esc(w.tip)}</div>
     </div>`;
   retrigger(el, 'pop');
 }
-function trendSVG() {
+function trendSVG(WEEK) {
   const W = 320, H = 96, px = i => 22 + i * ((W - 44) / 6), py = s => H - 20 - (s - 1) * 15;
   const pts = WEEK.map((w, i) => `${px(i)},${py(w.score)}`).join(' ');
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="7일 별 흐름 그래프">
@@ -603,6 +659,15 @@ function trendSVG() {
   </svg>`;
 }
 $('#week').addEventListener('click', e => {
+  const t = e.target.closest('[data-week]');
+  if (t) {
+    weekNext = t.dataset.week === 'next';
+    if (weekNext && !NEXTWEEK) NEXTWEEK = weeklyFortune(user, nextMonday(), { copy: COPY, today: todayStr });
+    weekSel = weekNext ? 0 : Math.max(0, WEEK.findIndex(w => w.today));
+    renderWeek();
+    $('#week .week-peek')?.focus();
+    return;
+  }
   const d = e.target.closest('[data-day]'); if (!d) return;
   weekSel = +d.dataset.day;
   $$('#week .day').forEach((b, i) => b.setAttribute('aria-pressed', String(i === weekSel)));
@@ -675,8 +740,11 @@ $('#profile').addEventListener('click', e => {
   if (e.target.closest('[data-act="reset"]')) {
     if (!confirm('저장된 생일을 지우고 처음부터 다시 입력할까?')) return;
     store.del(KEY_PROFILE);
+    const b = saved?.birth;
     lastSettings = saved?.settings ?? lastSettings; saved = null; user = null;
-    Object.assign(ob, { step: 1, time: null, exact: '', err: '', made: null });
+    // 생일 다시 입력: 고치기 쉽게 전에 넣은 날짜는 채워 두고, 시간은 새로 고른다
+    Object.assign(ob, { step: 1, time: null, exact: '', err: '', made: null,
+      y: b?.year ?? null, m: b?.month ?? null, d: b?.day ?? null, cal: b?.calendar ?? 'solar', leap: !!b?.isLeapMonth });
     computeAll(); renderAll(); go('onboarding');
   }
 });
@@ -711,6 +779,12 @@ enterHooks.profile = () => renderProfile();
    ⑤ 공유 카드
    ========================================================= */
 let shareColor = null;
+const APP_URL = 'jikhyun.github.io/zodiac-fortune'; // 카드에 적는 공개 주소 (개인 정보 없음)
+/* 공유 카드는 수호 캐릭터가 주인공: 당번의 첫 감탄사를 수호 캐릭터 말투로 바꾼다 */
+function guardianMessage(d) {
+  const m = d.overall.message, pre = CALL[d.hostId] + ' ';
+  return m.startsWith(pre) ? `${CALL[d.guardianId]} ${m.slice(pre.length)}` : m;
+}
 function renderShare() {
   const d = TODAY;
   if (!d) { $('#share').innerHTML = ''; return; }
@@ -718,19 +792,23 @@ function renderShare() {
   $('#share').innerHTML = `
   <div class="week-head"><div class="section-title" style="margin:0">공유 카드</div><span class="caption">9:16 · 1080×1920</span></div>
   <div class="share-wrap">
-    <div class="share-card" id="shareCard" aria-label="공유 카드 미리보기">
-      <div class="sc-date">${esc(d.shareDate)} · ${d.dayPillar}일</div>
+    <div class="share-card" id="shareCard" aria-label="공유 카드 미리보기: 내 수호 캐릭터 ${esc(d.guardian)}, 오늘 당번 ${esc(d.host)}">
+      <div class="sc-top">
+        <div class="sc-date">${esc(d.shareDate)}<br>${d.dayPillar}일</div>
+        <div class="sc-host">${charHTML(d.hostId, { size: 34, mood: 'default', plate: '#fff', tiny: true })}<span>오늘 당번<br><b>${esc(d.host)}</b></span></div>
+      </div>
       <div class="sc-kw">${esc(d.overall.keyword)}</div>
       ${starsHTML(d.overall.score, 22)}
-      <div class="sc-char">${charHTML(d.hostId, { size: 150, mood: 'happy', cls: 'bob' })}</div>
-      <div class="sc-bubble">${esc(d.overall.message)}</div>
+      <div class="sc-char">${charHTML(d.guardianId, { size: 132, mood: 'happy', cls: 'bob' })}</div>
+      <div class="sc-guard">내 수호 캐릭터 <b>${esc(d.guardian)}</b></div>
+      <div class="sc-bubble">${esc(guardianMessage(d))}</div>
       <div class="sc-grid">
         <div class="sc-cell"><small>행운 컬러</small><b id="scColor">${esc(d.luckyColor)}</b></div>
         <div class="sc-cell"><small>행운 시간</small><b>${esc(d.luckyTime)}</b></div>
         <div class="sc-cell"><small>오늘의 미션</small><b>${esc(d.cards[0].mission)}</b></div>
         <div class="sc-cell"><small>조심할 것</small><b>${esc(d.caution)}</b></div>
       </div>
-      <div class="sc-brand">십이지 운세 스튜디오</div>
+      <div class="sc-brand">십이지 운세 스튜디오<span>${APP_URL}</span></div>
     </div>
     <div class="caption">카드 배경 색 고르기</div>
     <div class="color-pick" role="group" aria-label="배경 색">
@@ -748,7 +826,7 @@ $('#share').addEventListener('click', async e => {
   if (c) {
     shareColor = c.dataset.color; applyLucky($('#shareCard'), shareColor);
     $$('#share [data-color]').forEach(b => b.setAttribute('aria-pressed', String(b === c)));
-    retrigger($('#shareCard .char'), 'wobble');
+    retrigger($('#shareCard .sc-char .char'), 'wobble');
   }
   const a = e.target.closest('[data-act]');
   if (!a) return;
@@ -761,7 +839,7 @@ $('#share').addEventListener('click', async e => {
 
 function shareMessage() {
   const d = TODAY;
-  return `[${d.dateLabel} 오늘의 운세] ${d.host} 당번 · ${'★'.repeat(d.overall.score)}${'☆'.repeat(5 - d.overall.score)} ${d.overall.keyword}\n${d.overall.message}\n행운 컬러 ${d.luckyColor} · 행운 시간 ${d.luckyTime}`;
+  return `[${d.dateLabel} 오늘의 운세] 내 수호 캐릭터 ${d.guardian} · ${'★'.repeat(d.overall.score)}${'☆'.repeat(5 - d.overall.score)} ${d.overall.keyword}\n${guardianMessage(d)}\n행운 컬러 ${d.luckyColor} · 행운 시간 ${d.luckyTime} (오늘 당번 ${d.host})\n너의 수호 캐릭터도 만나 봐!`;
 }
 async function shareText() {
   const url = location.origin + location.pathname; // 개인 정보 없는 앱 주소만
@@ -786,42 +864,62 @@ function wrapLines(ctx, text, maxW, maxLines = 3) {
   if (out.length < maxLines && line) out.push(line);
   return out;
 }
-async function saveShareImage() {
+const loadFrame = (id, f) => loadImg(frameSrc(id, f)).catch(() => loadImg(`characters/${id}.webp`)).catch(() => null);
+/* 1080×1920 카드: 주인공은 수호 캐릭터, 당번은 오른쪽 위에 작게. 생년월일·내 사주 글자는 넣지 않는다 */
+async function drawShareCanvas() {
   const d = TODAY, L = LUCKY[shareColor] || LUCKY[d.luckyColor];
   const W = 1080, H = 1920;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const ctx = cv.getContext('2d');
   try { await document.fonts.ready; } catch { /* */ }
   const DISP = '"Jua", "Gowun Dodum", sans-serif', BODY = '"Gowun Dodum", sans-serif';
+  const [gImg, hImg] = await Promise.all([loadFrame(d.guardianId, 'happy'), loadFrame(d.hostId, 'default')]);
   ctx.fillStyle = L.tint; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = L.plate; ctx.beginPath(); ctx.arc(W / 2, 820, 400, 0, Math.PI * 2); ctx.fill();
-  ctx.textAlign = 'center'; ctx.fillStyle = '#6E5F5A';
-  ctx.font = `40px ${BODY}`; ctx.fillText(`${d.shareDate} · ${d.dayPillar}일`, W / 2, 170);
-  ctx.fillStyle = '#3B2F2F'; ctx.font = `150px ${DISP}`; ctx.fillText(d.overall.keyword, W / 2, 340);
+  ctx.fillStyle = L.plate; ctx.beginPath(); ctx.arc(W / 2, 760, 380, 0, Math.PI * 2); ctx.fill();
+  // 위: 날짜(왼쪽) + 오늘 당번(오른쪽, 작게)
+  ctx.textAlign = 'left'; ctx.fillStyle = '#6E5F5A'; ctx.font = `40px ${BODY}`;
+  ctx.fillText(d.shareDate, 80, 130); ctx.fillText(`${d.dayPillar}일`, 80, 182);
+  const hx = W - 80 - 300, hy = 80;
+  ctx.fillStyle = 'rgba(255,255,255,.85)'; roundRect(ctx, hx, hy, 300, 120, 60); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx + 60, hy + 60, 48, 0, Math.PI * 2); ctx.fill();
+  if (hImg) ctx.drawImage(hImg, hx + 10, hy + 10, 100, 100);
+  ctx.fillStyle = '#6E5F5A'; ctx.font = `28px ${BODY}`; ctx.fillText('오늘 당번', hx + 124, hy + 50);
+  ctx.fillStyle = '#3B2F2F'; ctx.font = `40px ${DISP}`; ctx.fillText(d.host, hx + 124, hy + 96);
+  // 키워드 + 별
+  ctx.textAlign = 'center'; ctx.fillStyle = '#3B2F2F'; ctx.font = `150px ${DISP}`; ctx.fillText(d.overall.keyword, W / 2, 370);
   const star = new Path2D(STAR);
   for (let i = 0; i < 5; i++) {
-    ctx.save(); ctx.translate(W / 2 - 5 * 36 + i * 72, 390); ctx.scale(3, 3);
+    ctx.save(); ctx.translate(W / 2 - 5 * 36 + i * 72, 405); ctx.scale(3, 3);
     ctx.fillStyle = i < d.overall.score ? '#FFC94D' : 'rgba(59,47,47,.15)'; ctx.fill(star); ctx.restore();
   }
-  try {
-    const img = await loadImg(frameSrc(d.hostId, 'happy')).catch(() => loadImg(`characters/${d.hostId}.webp`));
-    ctx.drawImage(img, W / 2 - 330, 500, 660, 660);
-  } catch { /* 이미지 없으면 생략 */ }
+  // 주인공: 내 수호 캐릭터
+  if (gImg) ctx.drawImage(gImg, W / 2 - 280, 490, 560, 560);
+  ctx.font = `44px ${DISP}`;
+  const gl = `내 수호 캐릭터 ${d.guardian}`, gw = ctx.measureText(gl).width + 80;
+  ctx.fillStyle = '#3B2F2F'; roundRect(ctx, W / 2 - gw / 2, 1060, gw, 80, 40); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillText(gl, W / 2, 1115);
   ctx.font = `52px ${DISP}`;
-  const msg = wrapLines(ctx, d.overall.message, 860, 2);
-  const bh = 60 + msg.length * 66;
-  ctx.fillStyle = '#fff'; roundRect(ctx, 80, 1180, W - 160, bh, 36); ctx.fill();
-  ctx.fillStyle = '#3B2F2F'; msg.forEach((l, i) => ctx.fillText(l, W / 2, 1180 + 80 + i * 66));
+  const msg = wrapLines(ctx, guardianMessage(d), 860, 2);
+  const by = 1170, bh = 60 + msg.length * 66;
+  ctx.fillStyle = '#fff'; roundRect(ctx, 80, by, W - 160, bh, 36); ctx.fill();
+  ctx.fillStyle = '#3B2F2F'; msg.forEach((l, i) => ctx.fillText(l, W / 2, by + 80 + i * 66));
   const cells = [['행운 컬러', d.luckyColor], ['행운 시간', d.luckyTime], ['오늘의 미션', d.cards[0].mission], ['조심할 것', d.caution]];
-  const gy = 1180 + bh + 50, cw = (W - 160 - 30) / 2, ch = 190;
+  const gy = by + bh + 36, cw = (W - 160 - 24) / 2, ch = 172;
   cells.forEach(([k, v], i) => {
-    const x = 80 + (i % 2) * (cw + 30), y = gy + Math.floor(i / 2) * (ch + 30);
+    const x = 80 + (i % 2) * (cw + 24), y = gy + Math.floor(i / 2) * (ch + 24);
     ctx.fillStyle = 'rgba(255,255,255,.85)'; roundRect(ctx, x, y, cw, ch, 28); ctx.fill();
-    ctx.textAlign = 'left'; ctx.fillStyle = '#6E5F5A'; ctx.font = `30px ${BODY}`; ctx.fillText(k, x + 30, y + 50);
+    ctx.textAlign = 'left'; ctx.fillStyle = '#6E5F5A'; ctx.font = `30px ${BODY}`; ctx.fillText(k, x + 30, y + 48);
     ctx.fillStyle = '#3B2F2F'; ctx.font = `40px ${DISP}`;
-    wrapLines(ctx, v, cw - 60, 2).forEach((l, j) => ctx.fillText(l, x + 30, y + 110 + j * 48));
+    wrapLines(ctx, v, cw - 60, 2).forEach((l, j) => ctx.fillText(l, x + 30, y + 102 + j * 46));
   });
-  ctx.textAlign = 'center'; ctx.fillStyle = '#6E5F5A'; ctx.font = `34px ${DISP}`; ctx.fillText('십이지 운세 스튜디오', W / 2, H - 70);
+  // 아래: 앱 이름 + 웹 주소
+  ctx.textAlign = 'center'; ctx.fillStyle = '#6E5F5A';
+  ctx.font = `36px ${DISP}`; ctx.fillText('십이지 운세 스튜디오', W / 2, H - 100);
+  ctx.font = `32px ${BODY}`; ctx.fillText(APP_URL, W / 2, H - 52);
+  return cv;
+}
+async function saveShareImage() {
+  const cv = await drawShareCanvas();
   const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
   if (!blob) throw new Error('toBlob 실패');
   const a = document.createElement('a');
@@ -830,6 +928,47 @@ async function saveShareImage() {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 enterHooks.share = () => renderShare();
+
+/* =========================================================
+   ⑥ 홈 화면 추가 안내 (한 번만)
+   ========================================================= */
+const KEY_A2HS = 'saju.a2hs.v1', KEY_FIRST = 'saju.firstDay.v1';
+let deferredInstall = null, a2hsShownThisSession = false;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
+window.addEventListener('appinstalled', () => { store.set(KEY_A2HS, 'installed'); hideInstallHint(); });
+const isStandalone = () => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch { return false; } };
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function maybeShowInstall() {
+  if (!user || !TODAY || current !== 'today' || isStandalone() || a2hsShownThisSession || store.get(KEY_A2HS)) return;
+  a2hsShownThisSession = true;
+  store.set(KEY_A2HS, 'shown'); // 한 번 보여 주면 다시 안 띄운다
+  const g = TODAY.guardianId;
+  const how = deferredInstall ? '<button class="btn btn-primary a2hs-go" data-a2hs="install">홈 화면에 추가</button>'
+    : isIOS() ? '<p class="a2hs-how">아래 <b>공유 버튼</b> → <b>홈 화면에 추가</b>를 눌러 줘</p>'
+    : '<p class="a2hs-how">브라우저 메뉴에서 <b>홈 화면에 추가</b>(앱 설치)를 눌러 줘</p>';
+  const el = document.createElement('div');
+  el.className = 'a2hs'; el.id = 'a2hs'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', '홈 화면 추가 안내');
+  el.innerHTML = `${charHTML(g, { size: 48, mood: 'wink', plate: EL_PLATE[CHARS[g].el] })}
+    <div class="a2hs-body"><p class="a2hs-say">${esc(CALL[g])} 홈 화면에 두면 매일 1초 만에 열려!</p>${how}</div>
+    <button class="a2hs-x" data-a2hs="close" aria-label="안내 닫기">×</button>`;
+  $('.phone').appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+}
+function hideInstallHint() { const el = $('#a2hs'); if (el) { el.classList.remove('show'); setTimeout(() => el.remove(), 260); } }
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-a2hs]'); if (!b) return;
+  if (b.dataset.a2hs === 'install' && deferredInstall) {
+    const p = deferredInstall; deferredInstall = null;
+    try { p.prompt(); const r = await p.userChoice; if (r?.outcome === 'accepted') store.set(KEY_A2HS, 'installed'); } catch { /* */ }
+  }
+  hideInstallHint();
+});
+/* 두 번째 날 방문이면 오늘 화면에서 안내 */
+function installOnRevisit() {
+  const first = store.get(KEY_FIRST);
+  if (!first) { store.set(KEY_FIRST, todayStr); return; }
+  if (first < todayStr) setTimeout(maybeShowInstall, 3000);
+}
 
 /* ---------- 전체 다시 그리기 ---------- */
 function renderAll() {

@@ -84,6 +84,9 @@ const RANK    = zodiacRanking('2026-11-27');        // 쇼츠용 띠별 순위 (
 | `dayKeys(user, date)` | 문구 없는 해석 키: `{dayPillar, tenGod, branchTenGod, relations{day,month}, yongsinHit, stemHap, dohwa, raw{}, scores{}}` (scores 는 숨은 행운 적용 전) |
 | `zodiacRanking(date)` | 12개 `{charId, name, branch, score(2~5, 1위만 5), rank(1~12), raw, relation, keyword, tip}` (rank 순) |
 | `zodiacWeeklyRanking(date)` | `{start, end, rows: 12개 {charId, name, branch, rank, score, total(7일 raw 합), bestDay, careDay, days[7]}}` — 주간 롱폼용 |
+| `zodiacTopicRanking(date, topic)` | (v0.3, 4-6) 분야별 띠 랭킹 12행 rank 순 — 아래 "띠별 분야 랭킹" |
+| `zodiacTopicWeekly(date, topic)` | (v0.3) `{start, end, topic, rows: 12행 {…랭킹 행, total, bestDay, careDay, days[7]}}` |
+| `zodiacLuckyAnswer(date, topic)` | (v0.3) 답형/그리드형 `{date, topic, dayTheme, rows: 12행 지지 순(子→亥)}` |
 
 카드: `{category, label, character(한글 이름), characterId, score, summary, lines[], mission, hiddenLuck?}`. 총운 카드 캐릭터는 그날 당번. `dailyFortune().hiddenLuck` = 숨은 행운이 붙은 분야(없으면 `false`).
 
@@ -170,3 +173,38 @@ keyword: 육합 찰떡 케미 · 삼합 팀플 행운 · 충 변화·이동 · �
 
 ## 문구 안전 규칙
 엔진이 만드는 문장(내장 문구, `why`, `talk`, 성분표 `say`, 띠별 `tip`)은 오락용이며 질병·사고·사망 예언, 투자 지시, 이별 단정을 하지 않는다. 낮은 점수 문구는 "피하는 팁 + 대신 하면 좋은 일"로 끝난다. 테스트가 금지어(사망·질병·병원·이별·이혼·주식·코인·투자·큰일 등)를 매번 검사한다.
+
+## 띠별 분야 랭킹 (주제형 쇼츠, docs/fortune-system.md 4-6 v0.3)
+
+생년월일 없이 띠(년지)만으로 분야별 12띠 순위나 띠마다 답 1개를 낸다. 날짜·분야가 같으면 결과도 항상 같다.
+
+```js
+import { zodiacTopicRanking, zodiacTopicWeekly, zodiacLuckyAnswer,
+  ZODIAC_TOPICS_RANK, ZODIAC_TOPICS_ANSWER, ZODIAC_TOPICS_GRID } from './engine/fortune.js';
+
+const love  = zodiacTopicRanking('2026-11-28', 'love');      // 순위형 (TOP3 + 쉬어가는 띠)
+const top3  = love.filter(r => r.tier === 'top');
+const rest3 = love.filter(r => r.tier === 'rest');            // r.tip, r.instead 필수 표시
+const week  = zodiacTopicWeekly('2026-11-28', 'money');       // 월~일 합산 주간판
+const color = zodiacLuckyAnswer('2026-11-28', 'lucky_color'); // 답형: color.dayTheme, row.main / row.point
+const time  = zodiacLuckyAnswer('2026-11-28', 'contact_timing'); // 그리드형: row.answer = '15~17시'
+```
+
+- 분야 목록: `ZODIAC_TOPICS_RANK`(13개: love contact_timing money work study relation game travel_direction fandom shopping_alert speech pet_family recharge),
+  `ZODIAC_TOPICS_ANSWER`(lucky_color, lucky_menu), `ZODIAC_TOPICS_GRID`(그리드 답이 있는 랭킹 분야 9개). 그 밖(overall, dream 등)은 에러.
+- **랭킹 행**: `{charId, name, branch, rank, score, stars(=score), tier('top'|'mid'|'rest'), raw, tenGod, tenGodBranch, relation, keys[≤3], key(=keys[0]), keyLine('키 · 키'), tip, instead, rest?{key,tip,instead}, alertLevel?(shopping_alert·speech), answer, answerType, …}`
+  - 별은 **등수 고정**: 1위 5★ / 2~4위 4★ / 5~9위 3★ / 10~12위 2★. tier: 1~3 top / 4~9 mid / 10~12 rest(쉬어가는 띠).
+  - rest 행은 `key` 가 REST 키로 바뀌고 `tip`·`instead` 가 채워진다(나머지는 null).
+  - 동점: raw 를 소수 3자리로 반올림한 뒤 `hash32(`${date}|${topic}|${b}`)` 오름차순 (b = 지지 index 0~11).
+  - shopping_alert·speech 의 별은 **안전도**. 경보 표시는 `alertLevel = 6 − 별`.
+- **답형(lucky_color / lucky_menu)** 행: `{charId, name, branch, element(도움 오행 H1), reasonKey, main, answer(=main), direction, point?·pointElement?(컬러), taste?(메뉴)}`.
+  같은 H1 그룹 안의 `main` 은 항상 서로 다르다(offset + 3k mod 8). `dayTheme` = 6띠 이상이 같은 H1이면 그 오행 id, 아니면 null.
+- **그리드 답 (4-6-6a, 초안 — saju-master 검토 전)**: 랭킹 행의 `answer`
+  | 분야 | answerType | answer 예 | 추가 필드 |
+  |---|---|---|---|
+  | contact_timing · game · study · fandom | `time` | `15~17시` (띠와 육합·삼합인 07~23시 시진, 그날 일진과 합이면 우선·충이면 뒤로) | `hourBranch`, fandom 은 `answerWord`(분야 키) |
+  | travel_direction | `direction` | `북쪽으로 나가 보기` / rest 띠는 `집콕` | `direction`, `goOut` |
+  | shopping_alert | `badge` | `소소하게 OK` / `담아만 두기` / `오늘은 구경만` (alertLevel 1·2 / 3 / 4 → 하루 4·5·3띠) | `badgeLevel` 1~3 |
+  | recharge · relation · pet_family | `word` | `낮잠 한숨`, `은사님`, `쓰담쓰담` (십신 그룹별 3후보 중 hash) | |
+  | 나머지(love·money·work·speech) | `null` | `null` | |
+- 4-5 `zodiacRanking` / `zodiacWeeklyRanking`(총운 띠 랭킹)은 그대로다.

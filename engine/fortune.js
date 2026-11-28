@@ -483,17 +483,25 @@ export function weeklyFortune(user, date, opt = {}) {
     if (alt) x.tip = alt;
     used.add(x.tip);
   }
-  // 베스트 = raw 최고(동점이면 앞 날), 조심 = raw 최저(동점이면 앞 날, 베스트와 다른 날)
-  let bi = 0, ci = -1;
-  days.forEach((x, i) => { if (x._raw > days[bi]._raw) bi = i; });
-  days.forEach((x, i) => { if (i !== bi && (ci < 0 || x._raw < days[ci]._raw)) ci = i; });
+  // 베스트 = raw 최고(동점이면 앞 날), 쉬어가는 날(care) = raw 최저(동점이면 앞 날, 베스트와 다른 날)
+  // opt.from 이 있으면 그 날짜 이전(지난 날)은 고르지 않는다. 남은 날이 1일뿐이면 care 없음(-1).
+  const from = opt.from ?? monday;
+  const cand = [...days.keys()].filter(i => days[i].date >= from);
+  let bi = cand.length ? cand[0] : 0, ci = -1;
+  if (!cand.length) cand.push(...days.keys());
+  cand.forEach(i => { if (days[i]._raw > days[bi]._raw) bi = i; });
+  cand.forEach(i => { if (i !== bi && (ci < 0 || days[i]._raw < days[ci]._raw)) ci = i; });
   const dayName = x => `${x.wd}요일`;
   days[bi].best = true;
   days[bi].tip = fill(pick(copy.weekly.best, `${u.key}|${monday}|best`), { day: dayName(days[bi]) });
-  days[ci].care = true;
-  days[ci].tip = fill(pick(copy.weekly.caution, `${u.key}|${monday}|care`), { day: dayName(days[ci]) });
-  const ti = days.findIndex(x => x.date === date);
+  if (ci >= 0) {
+    days[ci].care = true;
+    days[ci].tip = fill(pick(copy.weekly.caution, `${u.key}|${monday}|care`), { day: dayName(days[ci]) });
+  }
+  const todayMark = opt.today ?? date;
+  const ti = days.findIndex(x => x.date === todayMark);
   if (ti >= 0) days[ti].today = true;
+  days.forEach(x => { if (x.date < todayMark) x.past = true; });
   days.forEach(x => { delete x._raw; delete x._daily; });
   const s = parseDate(monday), e = parseDate(addDays(monday, 6));
   return {
@@ -612,6 +620,281 @@ export function zodiacWeeklyRanking(date) {
     rows: rows.map((r, i) => ({ charId: r.charId, name: r.name, branch: r.branch, rank: i + 1,
       score: zodiacStars(i + 1, r.total / 7), total: r.total, bestDay: r.bestDay, careDay: r.careDay, days: r.days })),
   };
+}
+
+/* ---------------- 띠별 분야 랭킹 (주제형 쇼츠, docs/fortune-system.md 4-6, v0.3) ---------------- */
+export const ZODIAC_TOPICS_RANK = ['love', 'contact_timing', 'money', 'work', 'study', 'relation', 'game', 'travel_direction', 'fandom', 'shopping_alert', 'speech', 'pet_family', 'recharge'];
+export const ZODIAC_TOPICS_ANSWER = ['lucky_color', 'lucky_menu'];
+export const ZODIAC_TOPICS_ALERT = ['shopping_alert', 'speech'];
+/** 그리드형 답이 있는 랭킹 분야 (4-6-6a 초안) */
+export const ZODIAC_TOPICS_GRID = ['contact_timing', 'game', 'study', 'fandom', 'travel_direction', 'shopping_alert', 'recharge', 'relation', 'pet_family'];
+
+/** 4-6-1: 띠만 있을 때 "나" = 년지 본기 천간 (子癸 丑己 寅甲 卯乙 辰戊 巳丙 午丁 未己 申庚 酉辛 戌戊 亥壬) */
+export const REF_STEM = [9, 5, 0, 1, 4, 2, 3, 5, 6, 7, 4, 8];
+export const ZT_SAME = 0.2;
+export const ZT_STEM_HAP = 0.3, ZT_DOHWA = 0.3, ZT_YUKHAP_EXTRA = 0.2, ZT_LOVE_BONUS_CAP = 0.6;
+export const ZT_YEOKMA = 0.3, ZT_SPEECH_HYUNG_HAE = -0.1;
+/** 역마: 申子辰→寅, 寅午戌→申, 巳酉丑→亥, 亥卯未→巳 */
+export const YEOKMA_OF = [2, 11, 8, 5, 2, 11, 8, 5, 2, 11, 8, 5];
+const ZT_LOVE_CATS = new Set(['love', 'contact_timing']);
+const TG_GROUP_ORDER = ['비겁', '식상', '재성', '관성', '인성'];
+const round3 = x => Math.round(x * 1000) / 1000;
+
+/** 4-6-5 해석 키 */
+const ZT_KEY10 = {
+  love: ['친구 같은 편안함', '내 페이스 지키기', '자연스러운 매력', '표현력 UP', '설렘형 만남', '안정형 다정함', '두근두근 직진', '믿음직한 인상', '혼자 마음 정리', '따뜻한 배려'],
+  money: ['더치페이 깔끔', '지갑 단속', '알뜰 맛집', '구독 정리', '작은 득템(쿠폰·포인트)', '꾸준함 보상', '고정비 점검', '계획 소비', '영수증 정리', '선물·나눔 운'],
+};
+const ZT_KEY5 = {
+  contact_timing: ['편한 안부', '센스 있는 톡', '먼저 연락', '정중한 한 줄', '답장 여유 OK'],
+  work: ['협업 파트너', '아이디어 발산', '성과 정리', '인정받는 날', '배움·서류 운'],
+  relation: ['친구 찬스', '분위기 메이커', '챙겨 주는 손', '예의가 빛나는 날', '도움 받는 날'],
+  study: ['스터디 메이트', '정리 노트', '실전 문제', '시험 모드', '집중력 UP'],
+  game: ['팀전 찬스', '센스 플레이', '전략 운영', '랭크전 근성', '기본기 복습'],
+  travel_direction: ['친구랑 외출', '맛집 탐방', '새 동네 탐험', '계획형 외출', '조용한 산책'],
+  fandom: ['덕메 케미', '덕질 에너지', '굿즈 득템(예산 안에서)', '티켓팅 집중', '다시보기 정주행'],
+  shopping_alert: ['따라 사기 주의', '먹을 것만 OK', '장바구니 묵히기', '필요한 것만', '지갑 단단'],
+  speech: ['맞장구 OK', '말 한 번 더 고르기', '칭찬이 효자', '존댓말 모드', '듣기 모드'],
+  pet_family: ['같이 놀기', '간식 타임', '챙겨 주기', '규칙 지키기', '포근한 시간'],
+  recharge: ['친구랑 수다', '맛있는 휴식', '정리하며 리셋', '일찍 쉬기', '혼자만의 시간'],
+};
+/** 4-6-5 REST (10~12위 쉬어가는 띠) */
+export const ZT_REST = {
+  love: { key: '마음 충전 중', tip: '큰 고백은 서두르지 않기', instead: '나를 꾸미는 시간, 좋아하는 노래 플리 만들기' },
+  contact_timing: { key: '답장 여유', tip: '연락은 내일로 미뤄도 OK', instead: '하고 싶은 말을 메모해 두기' },
+  money: { key: '지갑 휴식', tip: '큰 결제는 하루 미루기', instead: '장바구니 정리, 포인트·쿠폰 확인' },
+  work: { key: '숨 고르기', tip: '일정 하나 줄이기', instead: '할 일 목록 정리' },
+  relation: { key: '거리 두고 충전', tip: '단톡 답은 천천히', instead: '고마운 사람 한 명에게 이모티콘' },
+  study: { key: '짧게 자주', tip: '긴 공부 몰아치기 대신', instead: '25분 집중 + 5분 휴식' },
+  game: { key: '연습판 데이', tip: '랭크전은 쉬기', instead: '일반전, 리플레이 보기' },
+  travel_direction: { key: '동네 힐링', tip: '먼 길은 다음에', instead: '가까운 카페·산책' },
+  fandom: { key: '다시보기 데이', tip: '새로 지르기 대신', instead: '최애 영상 다시보기, 응원 댓글' },
+  shopping_alert: { key: '장바구니 묵히기', tip: '결제 버튼 앞에서 하루만', instead: '찜 목록 정리' },
+  speech: { key: '듣기 모드', tip: '농담 수위 낮추기', instead: '칭찬 한마디' },
+  pet_family: { key: '각자 충전', tip: '잔소리는 넣어 두기', instead: '같이 간식 하나' },
+  recharge: { key: '충전 우선', tip: '무리한 약속 줄이기', instead: '따뜻한 차, 일찍 쉬기' },
+};
+const ztTopicKey = (topic, tg) => (ZT_KEY10[topic] ? ZT_KEY10[topic][TG_ORDER.indexOf(tg)] : ZT_KEY5[topic][TG_GROUP_ORDER.indexOf(TEN_GOD_GROUP[tg])]);
+
+const pillarOf = date => { const { y, m, d } = parseDate(date); return dayPillarOfDate(y, m, d); };
+function checkTopic(topic, list) {
+  if (!list.includes(topic)) throw new Error(`unknown topic: ${topic} (allowed: ${list.join(', ')})`);
+}
+
+/** 띠 하나의 그날 분야 raw (4-6-2 + 4-6-3). 정렬 전 소수 셋째 자리 반올림. */
+function zodiacTopicRaw(topic, P, b) {
+  const me = REF_STEM[b];
+  const tg1 = tenGod(me, P.stemIndex);
+  const tg2 = tenGod(me, REF_STEM[P.branchIndex]);
+  let raw = 3 + weightOf(topic, tg1) + 0.5 * weightOf(topic, tg2);
+  let relation = '보통', rels = [];
+  if (b === P.branchIndex) { raw += ZT_SAME; relation = '같은 띠'; }
+  else {
+    raw += pairScore(topic, P.branchIndex, b);
+    rels = effectiveRelations(branchRelations(P.branchIndex, b));
+    relation = REL_PRIORITY.find(r => rels.includes(r)) ?? '보통';
+  }
+  const bonusKeys = [];
+  if (ZT_LOVE_CATS.has(topic)) {
+    let bonus = 0;
+    if (Math.abs(P.stemIndex - me) === 5) { bonus += ZT_STEM_HAP; bonusKeys.push('끌림'); }
+    if (P.branchIndex === DOHWA_OF[b]) { bonus += ZT_DOHWA; bonusKeys.push('인기·매력'); }
+    if (rels.includes('육합')) { bonus += ZT_YUKHAP_EXTRA; bonusKeys.push('짝꿍 기운'); }
+    raw += Math.min(ZT_LOVE_BONUS_CAP, bonus);
+  } else if (topic === 'fandom' && P.branchIndex === DOHWA_OF[b]) { raw += ZT_DOHWA; bonusKeys.push('인기·매력'); }
+  if (topic === 'travel_direction' && P.branchIndex === YEOKMA_OF[b]) { raw += ZT_YEOKMA; bonusKeys.push('발길 가벼운 날'); }
+  if (topic === 'speech' && (rels.includes('형') || rels.includes('해'))) { raw += ZT_SPEECH_HYUNG_HAE; bonusKeys.push('말 한 번 더 확인'); }
+  // 관계 키: 4-5 ZODIAC_KEYWORD. travel_direction·game 충 = "변화·이동 찬스", love·contact_timing 육합 = "짝꿍 기운". '보통'이면 키 없음.
+  let relKey = null;
+  if (relation === '충' && CHUNG_POSITIVE.has(topic)) relKey = '변화·이동 찬스';
+  else if (relation === '육합' && ZT_LOVE_CATS.has(topic)) relKey = '짝꿍 기운';
+  else if (relation !== '보통') relKey = ZODIAC_KEYWORD[relation];
+  const keys = [...new Set([ztTopicKey(topic, tg1), relKey, ...bonusKeys].filter(Boolean))];
+  return { raw: round3(raw), tenGod: tg1, tenGodBranch: tg2, relation, keys };
+}
+
+/** 4-6-4 등수 → 별·tier */
+const ztStars = rank => (rank === 1 ? 5 : rank <= 4 ? 4 : rank <= 9 ? 3 : 2);
+const ztTier = rank => (rank <= 3 ? 'top' : rank <= 9 ? 'mid' : 'rest');
+
+/* ---- 4-6-6 답형: 도움 오행·컬러·메뉴 ---- */
+const elI = el => ELEMENTS.indexOf(el);
+const elAt = i => ELEMENTS[((i % 5) + 5) % 5];
+/** 띠 오행 Z 에서 본 그날 오행 X 의 그룹 → [도움 오행, reasonKey] */
+export function helperElement(Z, X) {
+  if (X === Z) return [elAt(elI(Z) + 1), '에너지 발산'];      // 비겁 → 식상
+  if (generates(X, Z)) return [elAt(elI(Z) + 2), '실속 챙기기']; // 인성 → 재성
+  if (generates(Z, X)) return [elAt(elI(Z) + 4), '힘 채우기'];   // 식상 → 인성
+  if (controls(Z, X)) return [Z, '내 편 만들기'];               // 재성 → 비겁
+  return [elAt(elI(Z) + 4), '부드럽게 버티기'];                  // 관성 → 인성
+}
+export const ZT_COLOR = {
+  wood: ['초록', '연두', '민트', '올리브', '청록', '카키', '세이지 그린', '피스타치오'],
+  fire: ['빨강', '주황', '분홍', '코랄', '버건디', '보라', '라벤더', '체리 레드'],
+  earth: ['노랑', '머스터드', '베이지', '카멜', '브라운', '오트밀', '황토색', '테라코타'],
+  metal: ['흰색', '아이보리', '실버', '라이트 그레이', '펄 화이트', '샴페인 골드', '쿨 그레이', '메탈릭 골드'],
+  water: ['검정', '네이비', '차콜', '미드나잇 블루', '인디고', '딥 블루', '블루 블랙', '먹색'],
+};
+export const ZT_MENU = {
+  wood: ['새콤 쫄면', '쌈밥', '나물 비빔밥', '월남쌈', '바질 페스토 파스타', '도토리묵무침', '그린 샐러드', '레몬에이드'],
+  fire: ['숯불 고기구이', '화덕 피자', '토마토 파스타', '아메리카노', '다크 초콜릿', '딸기 디저트', '직화 닭꼬치', '레드벨벳 케이크'],
+  earth: ['군고구마', '단호박죽', '카레라이스', '감자전', '찐 옥수수', '꿀떡', '된장찌개', '호떡'],
+  metal: ['설렁탕', '닭백숙', '마늘빵', '생강차', '하얀 순두부', '크림 파스타', '무생채 비빔밥', '우유 푸딩'],
+  water: ['짜장면', '미역국', '김밥', '굴국밥', '흑임자 라떼', '오징어먹물 파스타', '고등어구이', '조개 칼국수'],
+};
+export const ZT_TASTE = { wood: '새콤', fire: '쌉쌀·불향', earth: '달콤', metal: '알싸', water: '짭짤' };
+export const ZT_DIR = { wood: '동쪽', fire: '남쪽', earth: '가까운 동네', metal: '서쪽', water: '북쪽' };
+
+/** 4-6-6 행운 컬러·메뉴 12행 (지지 순) */
+function luckyRows(date, topic, P) {
+  const X1 = STEM_EL[P.stemIndex], X2 = STEM_EL[REF_STEM[P.branchIndex]];
+  const base = CHAR_IDS.map((id, b) => {
+    const Z = STEM_EL[REF_STEM[b]];
+    const [H1, reasonKey] = helperElement(Z, X1);
+    const [H2] = helperElement(Z, X2);
+    return { charId: id, name: CHARS[id].name, branch: BRANCHES[b], b, element: H1, reasonKey, H2 };
+  });
+  const LIST = topic === 'lucky_color' ? ZT_COLOR : ZT_MENU;
+  const counts = {};
+  for (const r of base) {
+    const k = counts[r.element] = (counts[r.element] ?? -1) + 1; // 같은 H1 그룹 안 순번 (지지 오름차순)
+    const offset = hash32(`${date}|${topic}|${r.element}`) % 8;
+    r.mainIdx = (offset + 3 * k) % 8;
+    r.main = LIST[r.element][r.mainIdx];
+  }
+  const rows = base.map(r => {
+    const out = { charId: r.charId, name: r.name, branch: r.branch, element: r.element, reasonKey: r.reasonKey, main: r.main, answer: r.main, direction: ZT_DIR[r.element] };
+    if (topic === 'lucky_color') {
+      out.point = r.H2 !== r.element ? ZT_COLOR[r.H2][hash32(`${date}|lucky_color|point|${r.b}`) % 8] : ZT_COLOR[r.element][(r.mainIdx + 4) % 8];
+      out.pointElement = r.H2;
+    } else out.taste = ZT_TASTE[r.element];
+    return out;
+  });
+  const theme = Object.entries(counts).find(([, k]) => k + 1 >= 6);
+  return { dayTheme: theme ? theme[0] : null, rows };
+}
+
+/* ---- 4-6-6a 그리드 답 (초안) ---- */
+const SIJIN_DAY = [4, 5, 6, 7, 8, 9, 10, 11]; // 07~23시 (辰~亥)
+const isHap = (a, b) => { const r = branchRelations(a, b); return r.includes('육합') || r.includes('삼합'); };
+/** 띠 b 의 그날 추천 시진 index */
+export function zodiacGoodHour(date, topic, b) {
+  const P = pillarOf(date);
+  const cands = SIJIN_DAY.filter(c => c !== b && isHap(c, b));
+  const score = c => (isHap(c, P.branchIndex) ? 1 : 0) - (branchRelations(c, P.branchIndex).includes('충') ? 1 : 0);
+  const tie = c => hash32(`${date}|${topic}|time|${b}|${c}`);
+  return cands.reduce((best, c) => (score(c) > score(best) || (score(c) === score(best) && tie(c) < tie(best)) ? c : best));
+}
+export const ZT_WORDS = {
+  recharge: [['친구랑 수다', '동네 산책', '노래방 한 곡'], ['달달한 간식', '플리 만들기', '그림 끄적이기'], ['책상 정리', '사진첩 정리', '찜 목록 정리'], ['일찍 자기', '따뜻한 샤워', '루틴 지키기'], ['혼자만의 시간', '낮잠 한숨', '책 몇 장']],
+  relation: [['친구', '동기', '형제자매'], ['후배', '동생', '단톡방 친구'], ['아빠', '오랜만인 친구', '이웃'], ['선배', '선생님', '팀장님'], ['엄마', '할머니·할아버지', '은사님']],
+  pet_family: [['같이 산책', '공놀이', '같이 사진'], ['간식 타임', '새 장난감', '노래 들려주기'], ['장난감 정리', '방석 빨래', '빗질'], ['규칙 연습', '산책 매너', '발 닦기'], ['꼭 안아 주기', '같이 낮잠', '쓰담쓰담']],
+};
+export const ZT_ALERT_BADGE = ['소소하게 OK', '담아만 두기', '오늘은 구경만'];
+const ALERT3 = alertLevel => (alertLevel <= 2 ? 1 : alertLevel === 3 ? 2 : 3);
+
+/** 랭킹 행 하나에 그리드 답을 붙인다 (없는 분야는 answer: null) */
+function gridAnswer(date, topic, P, row, b) {
+  switch (topic) {
+    case 'contact_timing': case 'game': case 'study': case 'fandom': {
+      const c = zodiacGoodHour(date, topic, b);
+      const out = { answer: SIJIN_RANGE[c], answerType: 'time', hourBranch: BRANCHES[c] };
+      if (topic === 'fandom') out.answerWord = row.keys[0];
+      return out;
+    }
+    case 'travel_direction': {
+      if (row.tier === 'rest') return { answer: '집콕', answerType: 'direction', direction: null, goOut: false };
+      const [H1] = helperElement(STEM_EL[REF_STEM[b]], STEM_EL[P.stemIndex]);
+      const dir = ZT_DIR[H1];
+      return { answer: `${josa(dir, '으로/로')} 나가 보기`, answerType: 'direction', direction: dir, goOut: true };
+    }
+    case 'shopping_alert': {
+      const lv = ALERT3(row.alertLevel);
+      return { answer: ZT_ALERT_BADGE[lv - 1], answerType: 'badge', badgeLevel: lv };
+    }
+    case 'recharge': case 'relation': case 'pet_family': {
+      const list = ZT_WORDS[topic][TG_GROUP_ORDER.indexOf(TEN_GOD_GROUP[row.tenGod])];
+      return { answer: list[hash32(`${date}|${topic}|word|${b}`) % list.length], answerType: 'word' };
+    }
+    default: return { answer: null, answerType: null };
+  }
+}
+
+/** rank 순 rows 에 별·tier·rest 키·경보를 붙인다 (일간·주간 공통) */
+function finishRankRows(topic, rows) {
+  return rows.map((r, i) => {
+    const rank = i + 1, stars = ztStars(rank), tier = ztTier(rank);
+    const out = { ...r, rank, score: stars, stars, tier };
+    if (tier === 'rest') {
+      const rest = ZT_REST[topic];
+      out.keys = [rest.key, ...r.keys.slice(1)].filter((k, j, a) => a.indexOf(k) === j).slice(0, 3);
+      out.rest = { ...rest };
+      out.tip = rest.tip; out.instead = rest.instead;
+    } else {
+      out.keys = r.keys.slice(0, 3);
+      out.tip = null; out.instead = null;
+    }
+    out.key = out.keys[0];
+    out.keyLine = out.keys.join(' · ');
+    if (ZODIAC_TOPICS_ALERT.includes(topic)) out.alertLevel = 6 - stars;
+    return out;
+  });
+}
+
+/**
+ * 띠별 분야 랭킹 (4-6-2~4-6-5). 생년월일 없이 띠(년지)만으로.
+ * @param {string} date 'YYYY-MM-DD' (KST)
+ * @param {string} topic ZODIAC_TOPICS_RANK 중 하나
+ * @returns rank 순 12행 {charId, name, branch, rank, score(=stars), stars, tier, raw, tenGod, tenGodBranch, relation,
+ *          keys[], key, keyLine, tip, instead, rest?, alertLevel?(경보형), answer, answerType, …}
+ */
+export function zodiacTopicRanking(date, topic) {
+  checkTopic(topic, ZODIAC_TOPICS_RANK);
+  const P = pillarOf(date);
+  const rows = CHAR_IDS.map((id, b) => ({ charId: id, name: CHARS[id].name, branch: BRANCHES[b], b, ...zodiacTopicRaw(topic, P, b), _tie: hash32(`${date}|${topic}|${b}`) }));
+  rows.sort((x, y) => y.raw - x.raw || x._tie - y._tie);
+  return finishRankRows(topic, rows).map(r => {
+    const { b, _tie, ...rest } = r;
+    return { ...rest, ...gridAnswer(date, topic, P, r, b) };
+  });
+}
+
+/**
+ * 띠별 분야 주간판 (4-6-4 주간판): 월~일 7일 raw 합으로 정렬, 띠마다 가장 좋은 날·낮은 날(서로 다른 날).
+ * @returns {{start, end, topic, rows: rank 순 12행 {…, total, bestDay, careDay, days[7]}}}
+ */
+export function zodiacTopicWeekly(date, topic) {
+  checkTopic(topic, ZODIAC_TOPICS_RANK);
+  const monday = addDays(date, -((weekday(date) + 6) % 7));
+  const dates = [...Array(7)].map((_, i) => addDays(monday, i));
+  const per = dates.map(pillarOf);
+  const rows = CHAR_IDS.map((id, b) => {
+    const days = per.map((P, i) => {
+      const z = zodiacTopicRaw(topic, P, b);
+      return { date: dates[i], wd: WEEKDAY_KO[weekday(dates[i])], dayPillar: P.ganzhi, raw: z.raw, relation: z.relation, keys: z.keys };
+    });
+    const total = round3(days.reduce((a, x) => a + x.raw, 0));
+    let bi = 0, ci = -1;
+    days.forEach((x, i) => { if (x.raw > days[bi].raw) bi = i; });
+    days.forEach((x, i) => { if (i !== bi && (ci < 0 || x.raw < days[ci].raw)) ci = i; });
+    // 주간 해석 키는 가장 좋은 날 키를 대표로 쓴다
+    return { charId: id, name: CHARS[id].name, branch: BRANCHES[b], total, raw: total, keys: days[bi].keys,
+      bestDay: days[bi], careDay: days[ci], days, _tie: hash32(`${monday}|${topic}Week|${b}`) };
+  });
+  rows.sort((x, y) => y.total - x.total || x._tie - y._tie);
+  return { start: monday, end: dates[6], topic, rows: finishRankRows(topic, rows).map(({ _tie, raw, ...r }) => r) };
+}
+
+/**
+ * 답형: 띠마다 답 1개 (4-6-6 컬러·메뉴, 4-6-6a 그리드 초안). rows 는 지지 순(子→亥).
+ * - lucky_color / lucky_menu: {dayTheme, rows:{charId, name, branch, element(H1), reasonKey, main, answer, point?, pointElement?, taste?, direction}}
+ * - 그리드 분야(ZODIAC_TOPICS_GRID): {dayTheme:null, rows: 랭킹 행(answer 포함)을 지지 순으로}
+ */
+export function zodiacLuckyAnswer(date, topic) {
+  checkTopic(topic, [...ZODIAC_TOPICS_ANSWER, ...ZODIAC_TOPICS_GRID]);
+  if (ZODIAC_TOPICS_ANSWER.includes(topic)) return { date, topic, ...luckyRows(date, topic, pillarOf(date)) };
+  const rk = zodiacTopicRanking(date, topic);
+  return { date, topic, dayTheme: null, rows: BRANCHES.map(br => rk.find(r => r.branch === br)) };
 }
 
 export { computeSaju, analyzeChart, pillarFromIndex, ELEMENTS };
