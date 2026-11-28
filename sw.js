@@ -1,6 +1,6 @@
 /* 오프라인용 서비스 워커: 앱 껍데기는 미리 저장, 캐릭터 이미지는 처음 볼 때 저장.
    파일을 바꾸면 VERSION 숫자를 올린다. */
-const VERSION = 'v5';
+const VERSION = 'v6';
 const FONT_CACHE = 'fonts-v1'; // 글꼴은 버전과 상관없이 유지
 const FONT_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 const SHELL = [

@@ -160,9 +160,17 @@ function applyLucky(el, name) {
   el.style.setProperty('--lucky-tint', l.tint); el.style.setProperty('--lucky-deep', l.deep); el.style.setProperty('--lucky-plate', l.plate);
 }
 const sfxOn = () => !!window.SFX?.on;
-const sndLabel = () => (sfxOn() ? '소리 켬' : '소리 끔');
-function sndBtnHTML(id) { return `<button class="snd-btn" id="${id}" aria-pressed="${sfxOn()}" aria-label="효과음 켜기/끄기">${sndLabel()}</button>`; }
-function paintSnd() { $$('.snd-btn').forEach(b => { b.setAttribute('aria-pressed', String(sfxOn())); b.textContent = sndLabel(); }); $$('[data-set="sfx"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.val === (sfxOn() ? 'on' : 'off')))); }
+/* 효과음 버튼: 스피커 아이콘(켬)/음소거 아이콘(끔) + '효과음' 라벨. 상태는 aria-pressed (L5) */
+const SND_ICON = on => `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fill" d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/>${on
+  ? '<path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'
+  : '<path d="M16 9.5l5 5M21 9.5l-5 5"/>'}</svg>`;
+const sndInner = () => `<span class="snd-pill">${SND_ICON(sfxOn())}<span>효과음</span></span>`;
+function sndBtnHTML(id) { return `<button class="snd-btn" id="${id}" aria-pressed="${sfxOn()}" aria-label="효과음">${sndInner()}</button>`; }
+function paintSnd() {
+  $$('.snd-btn').forEach(b => { b.setAttribute('aria-pressed', String(sfxOn())); b.innerHTML = sndInner(); });
+  $$('[data-set="sfx"]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.val === (sfxOn() ? 'on' : 'off'))));
+}
+const GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M21.2 12h-2.6M5.4 12H2.8M18.5 5.5l-1.8 1.8M7.3 16.7l-1.8 1.8M18.5 18.5l-1.8-1.8M7.3 7.3L5.5 5.5"/><circle cx="12" cy="12" r="6.4"/></svg>';
 
 /* ---------- 라우팅 ---------- */
 const enterHooks = {};
@@ -170,6 +178,7 @@ let current = null;
 function go(id) {
   if (!user && id !== 'onboarding') id = 'onboarding';
   if (!$('#' + id)) id = user ? 'today' : 'onboarding';
+  if (id === 'settings' && current && current !== 'settings' && current !== 'onboarding') settingsFrom = current;
   current = id;
   $$('.screen').forEach(s => s.classList.toggle('active', s.id === id));
   $('.tabbar').classList.toggle('hidden', id === 'onboarding');
@@ -267,11 +276,11 @@ function renderOnboarding() {
       <p class="ob-sub">2시간 단위면 충분해. 몰라도 괜찮아.</p>
       <div class="time-grid">
         ${SIJIN.map(([k, label, t, id]) => `<button class="chip" aria-pressed="${ob.time === k}" data-time="${k}"><b>${label}</b><small>${t}시 · ${CHARS[id].name}</small></button>`).join('')}
-        <button class="chip unknown" aria-pressed="${ob.time === '모름'}" data-time="모름"><b>잘 모르겠어</b><small>시간 없이 6글자로 볼게</small></button>
+        <button class="chip unknown" aria-pressed="${ob.time === '모름'}" data-time="모름"><b>잘 모르겠어</b><small>시간 빼고 볼게 · 조금 덜 자세해</small></button>
       </div>
       <div class="field exact-time" style="margin-top:12px"><label for="obExact">정확한 시각을 알면 (선택)</label>
         <input id="obExact" type="time" value="${esc(ob.exact)}" ${ob.time === '모름' ? 'disabled' : ''}></div>
-      <p class="note">밤 11시~새벽 1시(자시)에 태어났다면 앱마다 날짜 계산이 다를 수 있어. 기준은 성분표 화면 아래 설정에서 바꿀 수 있어.</p>
+      <p class="note">밤 11시~새벽 1시(자시)에 태어났다면 앱마다 날짜 계산이 다를 수 있어. 기준은 나중에 설정(톱니)에서 바꿀 수 있어.</p>
     </div>
     <div class="ob-foot"><button class="btn btn-primary" data-ob="next" ${ob.time || ob.exact ? '' : 'disabled'}>다음</button></div>`;
   } else if (ob.step === 3) {
@@ -290,7 +299,7 @@ function renderOnboarding() {
   } else {
     const u = ob.made, A = u.analysis, gid = A.guardianId, dEl = u.saju.pillars.day.stemEl;
     body = `<div class="ob-body reveal">
-      <span class="caption" id="revealCap">너의 일주(태어난 날의 기운)를 읽는 중…</span>
+      <span class="caption" id="revealCap">태어난 날의 기운(일주)을 읽는 중…</span>
       <div class="orb-wrap" id="orbWrap">
         <div class="orb" id="orb"><i class="half l"></i><i class="half r"></i></div>
         ${charHTML(gid, { size: 190, mood: 'happy', plate: EL_PLATE[CHARS[gid].el] })}
@@ -298,7 +307,7 @@ function renderOnboarding() {
       <div class="reveal-info" id="revealInfo">
         <div class="bubble tail-up main" style="font-size:18px;line-height:26px">${esc(revealLine(gid))}</div>
         <div class="reveal-meta">
-          <span class="chip chip-sm chip-el el-${dEl}">일주 ${A.dayPillar} · ${EL_NATURE[dEl]}(${EL_KO[dEl]})</span>
+          <span class="chip chip-sm chip-el el-${dEl}">타고난 기운 ${EL_NATURE[dEl]}(${EL_KO[dEl]}) · 일주 ${A.dayPillar}</span>
           <span class="chip chip-sm">띠 배지 · ${A.zodiac}</span>
         </div>
         <p class="caption" style="margin:0">당번은 매일 바뀌어도, 수호 캐릭터는 늘 네 편이야.</p>
@@ -402,6 +411,20 @@ enterHooks.onboarding = () => { if (ob.step === 4 && !ob.made) ob.step = 0; rend
    ========================================================= */
 let talkIdx = 0;
 const missionKey = () => `saju.missions.${todayStr}`;
+/* M4: 오늘 화면에 늘 보이는 내 수호 캐릭터 한마디 (오늘 제일 좋은 분야 카드로 안내) */
+function guardStripHTML(d) {
+  const g = d.guardianId;
+  const SKIP = new Set(['overall', 'shopping_alert', 'speech', 'lucky_menu', 'lucky_color']); // "제일 좋아"가 어색한 카드
+  let bi = -1;
+  d.cards.forEach((c, i) => { if (!SKIP.has(c.category) && (bi < 0 || c.score > d.cards[bi].score)) bi = i; });
+  if (bi < 0) bi = 0;
+  const best = d.cards[bi];
+  const say = `${CALL[g]} 오늘은 ${josa(best.label, '이/가')} 제일 좋아!`;
+  return `<button class="guard-strip" data-guard-card="${bi}" aria-label="내 수호 캐릭터 ${esc(d.guardian)}: ${esc(say)} ${esc(best.label)} 카드 보기">
+    ${charHTML(g, { size: 40, mood: 'wink', plate: EL_PLATE[CHARS[g].el] })}
+    <span class="gs-txt"><small>내 수호 캐릭터 ${esc(d.guardian)}</small><b>${esc(say)}</b></span><span class="gs-go" aria-hidden="true">›</span>
+  </button>`;
+}
 function renderToday() {
   const d = TODAY;
   const root = $('#today');
@@ -412,7 +435,7 @@ function renderToday() {
   <div class="today-hero">
     <div class="today-head">
       <div class="date-chip">${esc(d.dateLabel)}<span>${d.dayPillar}일</span></div>
-      ${sndBtnHTML('sndToday')}
+      <div class="head-tools">${sndBtnHTML('sndToday')}<button class="icon-btn" data-go="settings" aria-label="설정">${GEAR}</button></div>
     </div>
     <div class="hero-stage">
       <div class="bubble main tail-down hero-bubble" id="heroBubble" style="--tail-x:calc(50% - 9px)">${esc(d.overall.message)}</div>
@@ -421,6 +444,7 @@ function renderToday() {
         <span id="heroStars">${starsHTML(d.overall.score, 32, 0)}</span>
         <span class="kw-chip">${esc(d.overall.keyword)}</span>
       </div>
+      ${guardStripHTML(d)}
     </div>
   </div>
   <div class="quick">
@@ -429,8 +453,8 @@ function renderToday() {
     <button class="chip" id="qMission">오늘 미션</button>
   </div>
   <div class="why" id="why">
-    <span class="hanja">${d.why.dayPillar}</span>일 × 내 일주 <span class="hanja">${d.why.myDayPillar}</span><br>
     ${esc(d.why.text)}
+    <small class="why-terms">어려운 말로는: 오늘 ${d.why.dayPillar}일 × 내 일주 ${d.why.myDayPillar} · ${esc(d.why.terms ?? '')}</small>
   </div>
   <div class="convo" id="convo">${d.talk.slice(0, talkIdx).map(talkRow).join('')}</div>
   <div class="deck-head"><span class="section-title" style="margin:0">분야별 카드</span><span class="caption">밀어서 넘기고, 탭해서 뒤집기</span></div>
@@ -534,6 +558,12 @@ function bindToday() {
     setTimeout(() => setFlipped(first, true), 450);
   };
 
+  $('#today .guard-strip').onclick = e => {
+    const i = +e.currentTarget.dataset.guardCard, d = $('#deck'), s = $$('.card-slot', d)[i];
+    d.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (s) d.scrollTo({ left: s.offsetLeft + s.offsetWidth / 2 - d.clientWidth / 2, behavior: 'smooth' });
+    speak($('#today .guard-strip .char'), e.currentTarget.querySelector('b').textContent);
+  };
   const deck = $('#deck');
   function setFlipped(card, on) { card.classList.toggle('flipped', on); card.setAttribute('aria-pressed', String(on)); card.setAttribute('aria-expanded', String(on)); }
   deck.addEventListener('click', e => {
@@ -677,12 +707,11 @@ $('#week').addEventListener('click', e => {
 /* =========================================================
    ④ 내 사주 성분표 + 설정
    ========================================================= */
+const PILLAR_EASY = { '시주': '태어난 시', '일주(나)': '태어난 날', '월주': '태어난 달', '년주': '태어난 해' };
 function renderProfile() {
   const p = PROFILE;
   if (!p) { $('#profile').innerHTML = ''; return; }
-  const st = { ...DEFAULT_SETTINGS, ...saved.settings };
   const meEl = p.pillars.find(x => x.me).stem[1];
-  const seg = (key, opts) => `<div class="seg seg-sm" role="group">${opts.map(([v, l]) => `<button data-set="${key}" data-val="${v}" aria-pressed="${String(v) === String(key === 'sfx' ? (sfxOn() ? 'on' : 'off') : st[key])}">${l}</button>`).join('')}</div>`;
   $('#profile').innerHTML = `
   <div class="week-head"><div class="section-title" style="margin:0">내 사주 성분표</div></div>
   <div class="passport">
@@ -692,13 +721,13 @@ function renderProfile() {
         <div class="label">내 수호 캐릭터</div>
         <div class="nm">${p.guardian}</div>
         <div class="pp-tags">
-          <span class="chip chip-sm chip-el el-${meEl}">일주 ${p.dayPillar}</span>
+          <span class="chip chip-sm chip-el el-${meEl}">태어난 날 ${p.dayPillar}</span>
           <span class="chip chip-sm">띠 · ${p.zodiac}</span>
         </div>
       </div>
     </div>
     <div class="pillars">
-      ${p.pillars.map(x => `<div class="pillar ${x.me ? 'me' : ''}"><small>${x.label}</small>
+      ${p.pillars.map(x => `<div class="pillar ${x.me ? 'me' : ''}"><small>${PILLAR_EASY[x.label] ?? x.label}<em>${x.label.replace('(나)', '·나')}</em></small>
         <div class="gz"><span class="el-${x.stem[1]}">${x.stem[0]}</span><span class="el-${x.branch[1]}">${x.branch[0]}</span></div></div>`).join('')}
     </div>
   </div>
@@ -714,19 +743,39 @@ function renderProfile() {
     <p class="caption" style="margin:8px 4px 0">기운 균형 · ${p.strength} · 도움 되는 기운 ${esc(p.yongsinLabel)} · 행운 컬러 ${esc(p.luckyColor)}</p>
   </div>
   <div class="guard-say">${charHTML(p.guardianId, { size: 44, mood: 'wink', plate: EL_PLATE[CHARS[p.guardianId].el] })}<div class="bubble tail-left">${esc(p.say)}</div></div>
-  ${p.timeUnknown ? '<p class="caption" style="margin-top:14px">태어난 시간을 몰라서 시주를 빼고 6글자로 계산했어.</p>' : ''}
+  ${p.timeUnknown ? '<p class="caption" style="margin-top:14px">태어난 시간을 몰라서 시간은 빼고 계산했어(시주 제외, 6글자).</p>' : ''}
   ${p.notes?.length ? `<p class="caption" style="margin-top:6px">${p.notes.map(esc).join(' · ')}</p>` : ''}
-
-  <div class="settings" aria-label="설정">
-    <div class="section-title" style="margin:0 0 8px">설정</div>
-    <div class="set-row"><span>효과음</span>${seg('sfx', [['on', '켬'], ['off', '끔']])}</div>
-    <div class="set-row"><span>자시 기준<small>밤 11시~새벽 1시 출생</small></span>${seg('jasiMode', [['unified', '23시부터 다음 날'], ['split', '야자시·조자시']])}</div>
-    <div class="set-row"><span>경도 보정<small>서울 기준 약 32분 늦춰 계산</small></span>${seg('longitudeCorrection', [['false', '끔'], ['true', '켬']])}</div>
-    <button class="btn btn-secondary" data-act="reset" style="width:100%;margin-top:8px">생일 다시 입력</button>
-    <p class="caption disclaimer">재미로 보는 운세이고 의료·법률·투자 판단의 근거가 아니에요. 생일 정보는 이 기기에만 저장돼요.</p>
-  </div>`;
+  <button class="btn btn-secondary to-settings" data-go="settings">${GEAR}설정 · 생일 다시 입력</button>
+  <p class="caption disclaimer">재미로 보는 운세이고 의료·법률·투자 판단의 근거가 아니에요. 생일 정보는 이 기기에만 저장돼요.</p>`;
 }
-$('#profile').addEventListener('click', e => {
+
+/* =========================================================
+   ⑦ 설정 (오늘 화면 톱니·성분표에서 들어옴. 설정 UI는 여기 한 곳)
+   ========================================================= */
+let settingsFrom = 'today';
+// 배포 직후 브라우저가 예전 index.html(설정 화면 없음)을 캐시에서 줄 수 있어서, 없으면 만든다
+if (!$('#settings')) {
+  const sec = document.createElement('section');
+  sec.className = 'screen'; sec.id = 'settings'; sec.setAttribute('aria-label', '설정');
+  $('.screens').appendChild(sec);
+}
+function renderSettings() {
+  if (!saved) { $('#settings').innerHTML = ''; return; }
+  const st = { ...DEFAULT_SETTINGS, ...saved.settings };
+  const seg = (key, opts, label) => `<div class="seg seg-sm" role="group" aria-label="${label}">${opts.map(([v, l]) => `<button data-set="${key}" data-val="${v}" aria-pressed="${String(v) === String(key === 'sfx' ? (sfxOn() ? 'on' : 'off') : st[key])}">${l}</button>`).join('')}</div>`;
+  $('#settings').innerHTML = `
+  <div class="set-head"><button class="ob-back" data-act="back" aria-label="뒤로">‹</button><div class="section-title" style="margin:0">설정</div></div>
+  <div class="settings">
+    <div class="set-row"><span>효과음</span>${seg('sfx', [['on', '켬'], ['off', '끔']], '효과음')}</div>
+    <div class="set-row"><span>밤 11시~새벽 1시 출생<small>날짜를 넘기는 기준(자시)</small></span>${seg('jasiMode', [['unified', '밤 11시부터'], ['split', '자정부터']], '자시 기준')}</div>
+    <div class="set-row"><span>태어난 곳 시간 보정<small>서울 기준 약 32분 늦춰 계산(경도 보정)</small></span>${seg('longitudeCorrection', [['false', '끔'], ['true', '켬']], '경도 보정')}</div>
+    <button class="btn btn-secondary" data-act="reset" style="width:100%;margin-top:12px">생일 다시 입력</button>
+  </div>
+  <p class="caption disclaimer">재미로 보는 운세이고 의료·법률·투자 판단의 근거가 아니에요. 생일 정보는 이 기기에만 저장돼요.</p>`;
+}
+enterHooks.settings = () => renderSettings();
+$('#settings').addEventListener('click', e => {
+  if (e.target.closest('[data-act="back"]')) { go(settingsFrom); return; }
   const b = e.target.closest('[data-set]');
   if (b) {
     const k = b.dataset.set, v = b.dataset.val;
@@ -734,6 +783,7 @@ $('#profile').addEventListener('click', e => {
     saved.settings = { ...DEFAULT_SETTINGS, ...saved.settings, [k]: k === 'longitudeCorrection' ? v === 'true' : v };
     store.set(KEY_PROFILE, saved);
     buildUser(); computeAll(); renderAll();
+    $(`#settings [data-set="${k}"][data-val="${v}"]`)?.focus(); // 다시 그려도 키보드 위치 유지
     toast('설정을 바꿨어. 운세를 다시 계산했어');
     return;
   }
@@ -790,7 +840,7 @@ function renderShare() {
   if (!d) { $('#share').innerHTML = ''; return; }
   if (!shareColor || !LUCKY[shareColor]) shareColor = d.luckyColor;
   $('#share').innerHTML = `
-  <div class="week-head"><div class="section-title" style="margin:0">공유 카드</div><span class="caption">9:16 · 1080×1920</span></div>
+  <div class="week-head"><div class="section-title" style="margin:0">공유 카드</div></div>
   <div class="share-wrap">
     <div class="share-card" id="shareCard" aria-label="공유 카드 미리보기: 내 수호 캐릭터 ${esc(d.guardian)}, 오늘 당번 ${esc(d.host)}">
       <div class="sc-top">
@@ -975,7 +1025,8 @@ function renderAll() {
   talkIdx = 0;
   const hid = TODAY ? TODAY.hostId : hostOf(todayStr);
   $('#tabTodayIco').innerHTML = charHTML(hid, { size: 30, tiny: true });
-  renderToday(); renderWeek(); renderProfile(); renderShare();
+  renderToday(); renderWeek(); renderProfile(); renderShare(); renderSettings();
+  const sb = $('#sbSnd'); if (sb) sb.innerHTML = sndBtnHTML('sndBtn');
   paintSnd();
 }
 

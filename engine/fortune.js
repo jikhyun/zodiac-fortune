@@ -395,7 +395,7 @@ export function dailyFortune(user, date, opt = {}) {
     talk,
     why: {
       dayPillar: K.dayPillar, myDayPillar: A.dayPillar, tenGod: K.tenGod, relations: K.relations,
-      text: whyText(A, K),
+      text: whyText(A, K), terms: whyTerms(A, K),
     },
     dateLabel: `${m}월 ${d}일 ${WEEKDAY_KO[wd]}요일`,
     shareDate: `${y}.${String(m).padStart(2, '0')}.${String(d).padStart(2, '0')} ${WEEKDAY_EN[wd]}`,
@@ -403,9 +403,9 @@ export function dailyFortune(user, date, opt = {}) {
 }
 
 const TG_DESC = {
-  비견: '나와 같은 기운이 들어와 친구·동료와 함께할 때 힘이 나는 날', 겁재: '나와 비슷한 기운이 경쟁심을 깨우는 날',
-  식신: '내 기운이 자연스럽게 흘러나가 먹고 쉬고 만드는 일이 잘 풀리는 날', 상관: '내 기운이 말과 표현으로 터져 나오는 날',
-  편재: '내가 다루는 기운이 커져 뜻밖의 득템 느낌이 있는 날', 정재: '꾸준히 챙긴 것이 보상으로 돌아오는 날',
+  비견: '친구·동료와 함께할 때 힘이 나는 날', 겁재: '은근한 경쟁심이 깨어나는 날',
+  식신: '먹고 쉬고 만드는 일이 술술 풀리는 날', 상관: '하고 싶은 말과 표현이 터져 나오는 날',
+  편재: '뜻밖의 득템 느낌이 있는 날', 정재: '꾸준히 챙긴 것이 보상으로 돌아오는 날',
   편관: '바깥의 압박이 들어오지만 버티면 레벨업하는 날', 정관: '규칙과 평판이 중요해지는 날',
   편인: '촉과 아이디어가 살아나는 날', 정인: '도움과 배려를 받기 좋은 날',
 };
@@ -429,18 +429,25 @@ function heroText(copy, flavor, score, overallCard, key, date, vars, okEls) {
   return overallCard.summary;
 }
 
+/* "왜 이 별점이야?" — 쉬운 말을 먼저, 명리 용어는 괄호나 whyTerms(작은 글씨)로 뒤에 (docs/design-system.md 근거 칩) */
 function whyText(A, K) {
-  const si = K.pillar.stemIndex, el = STEM_EL[si];
-  const ko = STEMS_KO[si];
-  let t = `오늘 천간 ${K.pillar.stem}(${ko})${josa(ko, '은/는').slice(ko.length)} ${EL_NATURE[el]} 기운이고, 내 일간 ${A.dayMaster.stem}에게 ${josa(K.tenGod, '이야/야')}. ${TG_DESC[K.tenGod]}.`;
+  const el = STEM_EL[K.pillar.stemIndex];
+  let t = `오늘은 ${EL_NATURE[el]} 기운이 들어와서, 너한텐 ${TG_DESC[K.tenGod]}이야.`;
   const rel = K.relations.day;
-  if (rel.includes('육합')) t += ' 오늘 지지가 내 일지와 합이라 손발이 잘 맞아.';
-  else if (rel.includes('충')) t += ' 오늘 지지가 내 일지와 충이라 변화·이동이 많은 날. 새로운 길로 가 보기 좋아.';
-  else if (rel.some(r => ['형', '파', '해'].includes(r))) t += ' 오늘 지지와 내 일지가 살짝 삐걱해서 페이스 조절이 도움 돼.';
-  if (K.yongsinHit) t += ` 내게 필요한 ${EL_NATURE[A.yongsin]}(${EL_KO[A.yongsin]}) 기운도 들어와서 보너스!`;
-  if (K.stemHap) t += ' 오늘 천간이 내 일간과 합이라 끌림이 생기는 날.';
+  if (rel.includes('육합')) t += ' 오늘이랑 너랑 손발이 척척 맞아(일지 육합).';
+  else if (rel.includes('충')) t += ' 변화·이동이 많은 날이라 새로운 길로 가 보기 좋아(일지 충).';
+  else {
+    const r = rel.filter(x => ['형', '파', '해'].includes(x));
+    if (r.length) t += ` 리듬이 살짝 삐걱하니까 페이스 조절이 도움 돼(일지 ${r.join('·')}).`;
+  }
+  if (K.yongsinHit) t += ` 너한테 필요한 ${EL_NATURE[A.yongsin]}(${EL_KO[A.yongsin]}) 기운도 들어와서 보너스!`;
+  if (K.stemHap) t += ' 마음이 끌리는 일이 생기기 쉬운 날이기도 해(천간합).';
   if (K.dohwa) t += ' 인기·매력 기운(도화)도 들어왔어.';
   return t;
+}
+function whyTerms(A, K) {
+  const si = K.pillar.stemIndex;
+  return `오늘 천간 ${K.pillar.stem}(${STEMS_KO[si]}) · 내 일간 ${A.dayMaster.stem} · 관계(십신) ${K.tenGod}`;
 }
 
 /* ---------------- 이번 주 운세 ---------------- */

@@ -504,9 +504,61 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 
 /* 효과음 토글 (상태바 가운데) */
-.snd-btn { font: inherit; font-size: 11px; border: 0; border-radius: 999px; padding: 2px 10px; min-height: 24px;
-  background: rgba(255,255,255,.7); color: #6b5050; cursor: pointer; }
-.snd-btn[aria-pressed="false"] { opacity: .55; text-decoration: line-through; }
+/* 효과음 버튼 (L1·L5): 누르는 영역 44px, 보이는 알약은 작게. 상태는 아이콘 + aria-pressed */
+.snd-btn { font: inherit; border: 0; background: none; padding: 0; min-width: 44px; min-height: 44px; display: inline-grid; place-items: center; color: #6b5050; cursor: pointer; }
+.snd-pill { display: inline-flex; align-items: center; gap: 4px; background: rgba(255,255,255,.7); border-radius: 999px; padding: 4px 10px 4px 7px; font-size: 12px; line-height: 16px; }
+.snd-pill svg, .icon-btn svg, .to-settings svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.snd-pill svg .fill { fill: currentColor; }
+.snd-btn[aria-pressed="false"] .snd-pill { opacity: .6; }
+
+/* 오늘 화면 오른쪽 위 도구 (M3 설정 톱니) */
+.head-tools { display: flex; align-items: center; }
+.icon-btn { width: 44px; height: 44px; border: 0; background: none; display: grid; place-items: center; color: #6b5050; border-radius: 50%; cursor: pointer; }
+.icon-btn svg { width: 30px; height: 30px; padding: 6px; background: rgba(255,255,255,.7); border-radius: 50%; stroke-width: 1.8; }
+
+/* M4 오늘 화면 수호 캐릭터 한 줄 */
+.guard-strip {
+  align-self: stretch; display: flex; align-items: center; gap: 8px; border: 0; text-align: left; font: inherit; color: inherit;
+  background: rgba(255,255,255,.62); border-radius: var(--r-md); padding: 4px 8px 4px 4px; min-height: 48px; cursor: pointer;
+}
+.gs-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.gs-txt small { font-size: 11px; color: var(--ink-2); line-height: 14px; }
+.gs-txt b { font-family: var(--f-display); font-weight: 400; font-size: 14px; line-height: 19px; }
+.gs-go { font-size: 20px; color: var(--ink-2); padding: 0 2px; }
+
+/* M5 쉬운 말 먼저, 용어는 작게 뒤에 */
+.why-terms { display: block; margin-top: 6px; font-size: 11px; line-height: 16px; color: var(--ink-2); }
+.pillar small { white-space: nowrap; }
+.pillar small em { display: block; font-style: normal; font-size: 10px; opacity: .75; }
+
+/* M3 설정 화면 */
+.set-head { display: flex; align-items: center; gap: 4px; padding-top: 8px; margin-left: -10px; }
+.to-settings { margin-top: 18px; font-size: 16px; min-height: 48px; }
+.to-settings svg { width: 18px; height: 18px; }
+
+/* L2 하단 탭 그림 아이콘 */
+.tab .ico svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tab .ico svg .fill { fill: currentColor; stroke: none; }
+.tab .ico svg .soft { fill: currentColor; opacity: .25; stroke: none; }
+
+/* L3 작은 화면: 칩은 줄바꿈, 키 작은 화면은 히어로를 줄여 분야 카드 머리가 첫 화면에 보이게 */
+.quick { flex-wrap: wrap; overflow-x: visible; }
+@media (max-width: 360px) {
+  .quick { gap: 6px; }
+  .quick .chip { padding: 0 12px; font-size: 13px; }
+}
+@media (max-height: 600px) {
+  .hero-stage { gap: 8px; }
+  .hero-stage > .char { --size: 88px !important; }
+  .guard-strip { min-height: 44px; padding: 2px 8px 2px 2px; }
+  .guard-strip .char { --size: 34px !important; }
+  .deck { padding-top: 10px; }
+  .hero-bubble { font-size: 15px; line-height: 21px; padding: 8px 12px; }
+  .hero-meta .stars { --star-size: 24px !important; }
+  .today-hero { padding-bottom: 12px; }
+  .quick { padding-top: 10px; }
+  .deck-head { padding-top: 12px; }
+}
 
 /* ---------- 실제 앱 (엔진 연결) ---------- */
 .review-nav { display: none !important; }
@@ -522,7 +574,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .screens { padding-top: env(safe-area-inset-top); }
 }
 .tabbar { padding-bottom: env(safe-area-inset-bottom); }
-.today-head .snd-btn { background: rgba(255,255,255,.7); min-height: 32px; padding: 0 12px; font-size: 12px; }
+
 .exact-time input { width: 100%; }
 .leap-row { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 15px; min-height: 44px; }
 .leap-row input { width: 20px; height: 20px; }
@@ -533,7 +585,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .set-row > span { font-family: var(--f-display); font-size: 15px; display: flex; flex-direction: column; }
 .set-row > span small { font-family: var(--f-body); font-size: 11px; color: var(--ink-2); }
 .seg.seg-sm { padding: 3px; flex: none; }
-.seg.seg-sm button { min-height: 36px; font-size: 13px; padding: 0 10px; }
+.seg.seg-sm button { min-height: 44px; min-width: 44px; font-size: 13px; padding: 0 10px; } /* L1: 44px */
 
 /* 한국어 줄바꿈: 단어(어절) 중간에서 끊지 않기 — 예: "범찌야"가 "범↵찌야"로 갈리는 문제 */
 body { word-break: keep-all; overflow-wrap: break-word; }
